@@ -43,15 +43,18 @@ cargo test --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/cr
 
 ## Code Layout
 
-- `src/lib.rs` exposes the library modules:
-  - `api` — shared HTTP client (`ApiClient`) that attaches the session cookie to matching requests and sets `Origin` for unsafe methods.
-  - `auth` — authentication client, cookie parsing/persistence, `AuthUser` / `AuthError`, and the default gollum data directory.
-  - `accounts` — `Account` / `AccountStore`: per-account persistence under `<gollum data dir>/accounts/{id}/` (`account.json`, `cookies.json`, `settings.json`), login/register binding via `/api/me`, and legacy single-account migration.
-  - `controller` — `AppController` GPUI `Global`: active account snapshot, login/account window tracking, startup window policy, sign-out, window-close cleanup, and menu synchronization.
-  - `menu` — platform-independent menu model (`MenuAction`, `MenuEntry`, `MenuBarModel`), GPUI menu conversion/actions, action registration and dispatch.
-  - `tray` — Windows-only tray icon and menu integration (`tray-icon`), gated by `#[cfg(target_os = "windows")]`.
-  - `avatar` — deterministic default avatar helper (`avatar_for`) mirrored from `packages/ebichu-auth/src/avatar.ts` in the ebichu monorepo.
-  - `settings` — account-scoped persisted settings (`theme: light | dark | system`) in `<gollum data dir>/accounts/{id}/settings.json`, theme application via `gpui-kit`, and system appearance synchronization; also exposes legacy settings paths for migration.
+- `src/lib.rs` exposes the library modules grouped by responsibility, and re-exports the grouped modules at the crate root (`crate::auth`, `crate::controller`, etc.):
+  - `common` (`src/common/`) — shared helpers:
+    - `api` — shared HTTP client (`ApiClient`) that attaches the session cookie to matching requests and sets `Origin` for unsafe methods.
+    - `avatar` — deterministic default avatar helper (`avatar_for`) mirrored from `packages/ebichu-auth/src/avatar.ts` in the ebichu monorepo.
+    - `settings` — account-scoped persisted settings (`theme: light | dark | system`) in `<gollum data dir>/accounts/{id}/settings.json`, theme application via `gpui-kit`, and system appearance synchronization; also exposes legacy settings paths for migration.
+  - `business` (`src/business/`) — domain logic:
+    - `auth` (`src/business/auth/`) — authentication client, cookie parsing/persistence, `AuthUser` / `AuthError`, and the default gollum data directory.
+    - `accounts` — `Account` / `AccountStore`: per-account persistence under `<gollum data dir>/accounts/{id}/` (`account.json`, `cookies.json`, `settings.json`), login/register binding via `/api/me`, and legacy single-account migration.
+  - `app` (`src/app/`) — application lifecycle and platform shell:
+    - `controller` — `AppController` GPUI `Global`: active account snapshot, login/account window tracking, startup window policy, sign-out, window-close cleanup, and menu synchronization.
+    - `menu` — platform-independent menu model (`MenuAction`, `MenuEntry`, `MenuBarModel`), GPUI menu conversion/actions, action registration and dispatch.
+    - `tray` — Windows-only tray icon and menu integration (`tray-icon`), gated by `#[cfg(target_os = "windows")]`.
   - `views` — full-screen GPUI views (`src/views/`):
     - `app` — per-window `AppView` bootstrap gate (`Auto` / `Login` / `Account` modes) that migrates legacy data, applies the account-count startup policy, and replaces the window root with `LoginView` or `MainView` via `show_login_view` / `show_main_view`.
     - `login` — `LoginView` login hub with `Accounts` / `Sign in` tabs; lists signed-in accounts, handles sign-in/registration, and prompts with an alert dialog when the entered e-mail is already signed in.
@@ -122,7 +125,7 @@ Production API contract (see `docs/auth.md` for full details):
 
 ### UI Flow
 
-- Startup and menu policy live in `src/controller.rs` and `src/menu.rs`: the menu model is built from the active account list plus login/account window presence and pushed to macOS menus (`cx.set_menus`) and the Windows tray (`tray::apply_menu`). Call `controller::sync_menus` after any account/window state change.
+- Startup and menu policy live in `src/app/controller.rs` and `src/app/menu.rs`: the menu model is built from the active account list plus login/account window presence and pushed to macOS menus (`cx.set_menus`) and the Windows tray (`tray::apply_menu`). Call `controller::sync_menus` after any account/window state change.
 - Root bootstrap in `src/views/app.rs` (`AppView`): per-window modes `Auto` (startup), `Login` (`New window` / login window), `Account` (account window).
   - `Auto` migrates legacy root files, counts active accounts, and opens the sole account's `MainView` when exactly one exists; otherwise (0 or >1) it replaces the root with the login hub.
   - `Login` opens the login hub directly; `Account(account)` validates the account via `/api/me` and falls back to the login hub with a mapped error.
@@ -153,7 +156,7 @@ Production API contract (see `docs/auth.md` for full details):
 ## Engineering Conventions
 
 - Keep changes minimal and focused; preserve existing behavior unless the task requires changing it.
-- Follow existing module patterns and naming in `src/auth` and `src/api`.
+- Follow existing module patterns and naming in `src/business/auth/` and `src/common/api.rs`; group new modules under `common`, `business`, or `app` rather than adding top-level module files or one-folder-per-module wrappers.
 - Put GPUI views in `src/views/` and reusable GPUI elements in `src/elements/`; prefer existing `gpui-kit` components over custom implementations.
 - All user-visible text must be English: UI labels, buttons, placeholders, menu items, validation messages, error messages, and window titles. `docs/auth.md`, `docs/router.md`, `docs/setting.md`, and `docs/multi-account.md` are Chinese; `AGENTS.md` is English.
 - Add or update tests when changing authentication behavior, cookie handling, or validations.

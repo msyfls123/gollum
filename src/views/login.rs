@@ -356,6 +356,7 @@ impl LoginView {
             Button::new(id)
                 .ghost()
                 .w_full()
+                .h(px(48.0))
                 .p_2()
                 .rounded_lg()
                 .disabled(busy)

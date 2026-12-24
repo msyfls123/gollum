@@ -1,11 +1,11 @@
-pub mod accounts;
-pub mod api;
-pub mod auth;
-pub mod avatar;
-pub mod controller;
+pub mod app;
+pub mod business;
+pub mod common;
 pub mod elements;
-pub mod menu;
-pub mod settings;
-#[cfg(target_os = "windows")]
-pub mod tray;
 pub mod views;
+
+pub use app::{controller, menu};
+#[cfg(target_os = "windows")]
+pub use app::tray;
+pub use business::{accounts, auth};
+pub use common::{api, avatar, settings};

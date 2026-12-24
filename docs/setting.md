@@ -1,6 +1,6 @@
 # 设置页面设计（Settings）
 
-> 状态：已实现。本文档约定 settings view 的结构、组件选择和交互，实现位于 `src/views/settings.rs` 与 `src/settings.rs`。多账号下设置为账号级数据，布局见 `docs/multi-account.md`。
+> 状态：已实现。本文档约定 settings view 的结构、组件选择和交互，实现位于 `src/views/settings.rs` 与 `src/common/settings.rs`。多账号下设置为账号级数据，布局见 `docs/multi-account.md`。
 
 ## 1. 目标
 
@@ -122,4 +122,4 @@ Settings::new("settings")
 - [x] 每个账号的主题偏好独立持久化到 `accounts/{id}/settings.json`，在打开该账号窗口时恢复，非法/缺失时回退到 `System`。
 - [x] `About` 页面展示版本信息，并包含 `Licenses` 分组展示开源软件版权与许可证信息。
 - [x] 所有用户可见文案均为英文。
-- [x] 补充对应单元测试（`src/settings.rs`：偏好索引、读写、异常回退、权限）。
+- [x] 补充对应单元测试（`src/common/settings.rs`：偏好索引、读写、异常回退、权限）。
