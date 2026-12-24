@@ -5,7 +5,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gollum::auth::{AuthClient, AuthError, SESSION_COOKIE_NAME, SessionCookie};
+use gollum::accounts::{AccountStore, LegacyMigration};
+use gollum::auth::{
+    AuthClient, AuthError, SESSION_COOKIE_NAME, SessionCookie, SessionCookieStore,
+};
 use reqwest::{Method, Url};
 
 const TEST_TOKEN: &str = "test-token";
@@ -456,6 +459,103 @@ fn maps_documented_error_responses() {
         assert_eq!(request.method, method.as_str());
         assert_eq!(request.path, path);
     }
+}
+
+#[test]
+fn account_store_login_uses_me_id_and_cleans_pending_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("gollum");
+    let login_body = r#"{"user":{"id":"login-temp-id","email":"alice@example.com","createdAt":1700000000}}"#;
+    let me_body = r#"{"user":{"id":"canonical-id","email":"alice@example.com","createdAt":1700000000},"session":{"expiresAt":1700003600}}"#;
+    let server = FakeServer::start(vec![
+        FakeResponse::json_with_header(
+            200,
+            login_body,
+            "Set-Cookie",
+            &format!(
+                "{SESSION_COOKIE_NAME}=test-token; Path=/; HttpOnly; Max-Age=3600"
+            ),
+        ),
+        FakeResponse::json(200, me_body),
+    ]);
+
+    let store = AccountStore::new(data_dir.clone());
+    let account = store
+        .login(&server.base_url, "alice@example.com", "password123")
+        .unwrap();
+
+    assert_eq!(account.id(), "canonical-id");
+    assert_eq!(account.email(), "alice@example.com");
+    assert_eq!(
+        account.dir,
+        data_dir.join("accounts").join("canonical-id")
+    );
+    assert!(account.dir.join("account.json").exists());
+    assert!(account.dir.join("cookies.json").exists());
+    assert!(!data_dir.join("accounts").join("login-temp-id").exists());
+
+    let login_request = server.next_request();
+    assert_eq!(login_request.method, "POST");
+    assert_eq!(login_request.path, "/api/login");
+    let me_request = server.next_request();
+    assert_eq!(me_request.method, "GET");
+    assert_eq!(me_request.path, "/api/me");
+    assert_eq!(me_request.header("cookie"), Some(TEST_COOKIE_HEADER));
+
+    let leftover_pending = std::fs::read_dir(&data_dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".pending-login"))
+        .count();
+    assert_eq!(leftover_pending, 0);
+    assert_eq!(store.list_active_accounts().unwrap().len(), 1);
+}
+
+#[test]
+fn account_store_migrates_legacy_session_using_me() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("gollum");
+    let legacy_store = SessionCookieStore::new(data_dir.clone()).unwrap();
+    legacy_store
+        .set(SessionCookie {
+            name: SESSION_COOKIE_NAME.to_string(),
+            value: TEST_TOKEN.to_string(),
+            domain: None,
+            path: "/".to_string(),
+            secure: false,
+            http_only: true,
+            same_site: Some("Lax".to_string()),
+            expires_at: now_unix_secs() + 3600,
+        })
+        .unwrap();
+    std::fs::write(
+        data_dir.join("settings.json"),
+        br#"{"theme":"dark"}"#,
+    )
+    .unwrap();
+
+    let me_body = r#"{"user":{"id":"0e79032e-6a37-491e-878e-82c9ab9567ce","email":"me@example.com","createdAt":1700000000},"session":{"expiresAt":1700003600}}"#;
+    let server = FakeServer::start(vec![FakeResponse::json(200, me_body)]);
+
+    let store = AccountStore::new(data_dir.clone());
+    let migration = store.migrate_legacy(&server.base_url).unwrap();
+    let LegacyMigration::Migrated(account) = migration else {
+        panic!("expected a migrated account, got {migration:?}");
+    };
+
+    assert_eq!(account.id(), "0e79032e-6a37-491e-878e-82c9ab9567ce");
+    assert_eq!(account.email(), "me@example.com");
+    assert!(account.dir.join("cookies.json").exists());
+    assert_eq!(
+        std::fs::read_to_string(account.settings_path()).unwrap(),
+        "{\"theme\":\"dark\"}"
+    );
+    assert!(!data_dir.join("cookies.json").exists());
+    assert!(!data_dir.join("settings.json").exists());
+
+    let request = server.next_request();
+    assert_eq!(request.path, "/api/me");
+    assert_eq!(request.header("cookie"), Some(TEST_COOKIE_HEADER));
 }
 
 #[test]

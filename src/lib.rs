@@ -1,4 +1,11 @@
+pub mod accounts;
 pub mod api;
 pub mod auth;
 pub mod avatar;
-pub mod login_view;
+pub mod controller;
+pub mod elements;
+pub mod menu;
+pub mod settings;
+#[cfg(target_os = "windows")]
+pub mod tray;
+pub mod views;

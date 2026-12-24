@@ -13,7 +13,7 @@ use crate::auth::error::AuthError;
 use crate::auth::store::{SessionCookieStore, default_app_data_dir, now_unix_secs};
 use crate::auth::DEFAULT_BASE_URL;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthUser {
     pub id: String,

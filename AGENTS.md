@@ -6,8 +6,10 @@ Repository guidance for coding agents working on `gollum`.
 
 - `gollum` is a Rust desktop application built with GPUI through the `gpui-kit` crate.
 - The crate uses Rust edition 2024 and follows the `nightly` toolchain declared in `rust-toolchain.toml`.
-- The application is an authentication-gated desktop app: on startup it restores the login session from the persisted session cookie, and shows the login view when the user is not authenticated.
+- The application is a multi-account, authentication-gated desktop app: it stores multiple signed-in accounts under the gollum data directory, opens an account's `MainView` when there is exactly one active account, and otherwise shows a tabbed login hub (`Accounts` / `Sign in`).
 - Authentication talks to the production ebichu login service at `https://login.ebichu.cc` (not a local development server).
+- A platform menu (macOS menu bar) and Windows tray expose `Gollum -> Quit` and `Window -> New window`, followed by the currently open `Login window` and/or `Account: {email}` entries with `Open` / `Close` / `Sign out` submenu actions, and a final `Toggle fullscreen` item. `New window` opens the login window. The macOS menu deliberately avoids `NSApp.windowsMenu` (GPUI's macOS menu label gets a zero-width suffix) so AppKit does not inject its own system window items. Closing the last window quits the app.
+- Keyboard shortcuts use GPUI's platform-aware `secondary` modifier (`Command` on macOS, `Ctrl` on Windows): `Secondary+Q` quits, `Secondary+N` opens a new login window, `Secondary+1`..`Secondary+9` focus the window at that 1-based open-window index, and `Secondary+W` closes the active window. Windows tray accelerators display `Ctrl+...`.
 
 ## Commands and Environment
 
@@ -43,23 +45,47 @@ cargo test --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/cr
 
 - `src/lib.rs` exposes the library modules:
   - `api` — shared HTTP client (`ApiClient`) that attaches the session cookie to matching requests and sets `Origin` for unsafe methods.
-  - `auth` — authentication client, cookie parsing/persistence, and `AuthError`.
-  - `login_view` — GPUI login/register view built with `gpui-kit` components.
+  - `auth` — authentication client, cookie parsing/persistence, `AuthUser` / `AuthError`, and the default gollum data directory.
+  - `accounts` — `Account` / `AccountStore`: per-account persistence under `<gollum data dir>/accounts/{id}/` (`account.json`, `cookies.json`, `settings.json`), login/register binding via `/api/me`, and legacy single-account migration.
+  - `controller` — `AppController` GPUI `Global`: active account snapshot, login/account window tracking, startup window policy, sign-out, window-close cleanup, and menu synchronization.
+  - `menu` — platform-independent menu model (`MenuAction`, `MenuEntry`, `MenuBarModel`), GPUI menu conversion/actions, action registration and dispatch.
+  - `tray` — Windows-only tray icon and menu integration (`tray-icon`), gated by `#[cfg(target_os = "windows")]`.
   - `avatar` — deterministic default avatar helper (`avatar_for`) mirrored from `packages/ebichu-auth/src/avatar.ts` in the ebichu monorepo.
-- `src/main.rs` contains the application entry point, the root `AppView` (session restore / logged-out / logged-in state switching), and the simple counter demo content rendered after login.
+  - `settings` — account-scoped persisted settings (`theme: light | dark | system`) in `<gollum data dir>/accounts/{id}/settings.json`, theme application via `gpui-kit`, and system appearance synchronization; also exposes legacy settings paths for migration.
+  - `views` — full-screen GPUI views (`src/views/`):
+    - `app` — per-window `AppView` bootstrap gate (`Auto` / `Login` / `Account` modes) that migrates legacy data, applies the account-count startup policy, and replaces the window root with `LoginView` or `MainView` via `show_login_view` / `show_main_view`.
+    - `login` — `LoginView` login hub with `Accounts` / `Sign in` tabs; lists signed-in accounts, handles sign-in/registration, and prompts with an alert dialog when the entered e-mail is already signed in.
+    - `main` — `MainView` shell backed by `gpui_kit::base::NavStack`, rooted at `CommonView`, pushing `SettingView`, and delegating `Log out` to `controller::sign_out_account`.
+    - `common` — `CommonView`: sidebar + content area; `CommonRoute` / `Router` live here.
+    - `router` — custom `Route` trait and `Router<R>` holding the current route and `AnyView` content.
+    - `location` — `LocationView` page loaded by the `Location` route.
+    - `settings` — `SettingView` built with gpui-kit's `Settings` component per account directory: `General` (theme `RadioGroup`) and `About` (version and scrollable `Licenses` group); a `Back` bar sits above the component's sidebar.
+    - `mod` — exports views and event types from `src/views/mod.rs`.
+  - `elements` — reusable GPUI element components (`src/elements/`, including `default_avatar`). Place small, composable UI building blocks here when they are reused across views.
+- `src/main.rs` contains the application entry point: it configures `QuitMode::LastWindowClosed` so closing the last window exits the app, initializes settings/theme and the controller before opening the startup window. The root bootstrap view lives in `src/views/app.rs`.
+- `THIRD_PARTY_LICENSES.md` is the generated disclosure summary embedded by the `Licenses` settings group; regenerate it from Cargo metadata when dependencies change.
 - `docs/auth.md` is the authoritative authentication specification and design document (written in Chinese). Keep implementation consistent with it.
-- `tests/auth_flow.rs` contains end-to-end tests against a scripted fake HTTP server.
+- `docs/router.md` describes the root view switching, `MainView` `NavStack`, and `CommonView` `Router` architecture (written in Chinese). Keep implementation consistent with it.
+- `docs/setting.md` describes the settings view and theme preference design (written in Chinese); it is implemented.
+- `docs/multi-account.md` describes the multi-account design, storage layout, startup policy, login hub, menu/tray model, and legacy migration (written in Chinese); keep implementation consistent with it.
+- `tests/auth_flow.rs` contains end-to-end tests against a scripted fake HTTP server, including account store login and legacy migration flows.
 
 ## Dependency and GPUI Conventions
 
 - `gpui` is aligned with `gpui-kit = "1.1.0"` (`gpui = "0.3.0"`). Prefer using APIs re-exported through `gpui_kit` rather than adding duplicate GPUI-family dependencies.
 - Component imports come from `gpui_kit::component` (for example `component::input::{Input, InputState}`, `component::button::{Button, ButtonVariants}`).
+- **Prefer existing `gpui-kit` components over hand-rolled UI**: before building a control from raw `div()`s, check `gpui_kit::component` for an existing component (for example `Button`, `Input`, `Radio`/`RadioGroup`, `Settings`/`SettingPage`/`SettingGroup`/`SettingItem`, `PopupMenu`/`PopupMenuItem`, `Label`, `Spinner`, `Avatar`, `GroupBox`, `Switch`, `Checkbox`). Use `gpui-kit` components and their built-in variants/states unless the library genuinely lacks the capability. If a custom element is unavoidable and reusable, put it in `src/elements/`.
+- **Directory conventions for UI code**:
+  - View components (screen-level or stateful GPUI views implementing `Render`) live in `src/views/` and are exported from `src/views/mod.rs`. For example `src/views/app.rs` and `src/views/login.rs`.
+  - Element components (smaller reusable UI pieces built with GPUI elements/`IntoElement`, not full-screen views) live in `src/elements/` and are exported from `src/elements/mod.rs`.
+  - Keep view files free of large reusable element implementations; extract reusable elements into `src/elements/` instead.
 - Application initialization follows this pattern:
   - `gpui_kit::application().with_assets(gpui_kit::assets::Assets)`
   - call `gpui_kit::init(cx)` before opening windows
   - open windows with `gpui_kit::open_window(...)`
-- The UI uses the gpui-kit theme tokens via `ActiveTheme` (`cx.theme()`), not hard-coded colors, for the login and app shell.
-- `gpui_kit::open_window` wraps the provided view in a Base `Root`; do not wrap it in another `Root` manually.
+- The UI uses the gpui-kit theme tokens via `ActiveTheme` (`cx.theme()`), not hard-coded colors, for the login and app shell. Intentional exceptions are the deterministic avatar palette colors from `avatar_for`.
+- `gpui_kit::open_window` wraps the provided view in a Base `Root`; do not wrap it in another `Root` manually. When replacing the window root with `window.replace_root`, wrap the new view in `gpui_kit::base::Root::new(view, window, cx)` and use the shared helpers in `src/views/app.rs` (`show_login_view` / `show_main_view`).
+- The window uses `gpui_kit::assets::AllAssets` so the full Lucide icon catalog (for example `IconName::MapPin`) is available.
 - Use `Input` + `InputState` for text fields. Password fields set `.masked(true)` on `InputState` and an appropriate `InputContentType`.
 - Use `Button` from gpui-kit for actions. Some button style/state methods come from traits (`ButtonVariants`, `Disableable`), so import those traits when needed.
 - For async work, keep blocking network calls off the UI thread:
@@ -75,30 +101,45 @@ Production API contract (see `docs/auth.md` for full details):
 - Endpoints: `POST /api/login`, `POST /api/register`, `POST /api/logout`, `GET /api/me`
 - Session cookie: `__Secure-ebichu_session`
   - `Domain=ebichu.cc`, `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`, 30 days
-- Cookie storage: `<user data dir>/gollum/cookies.json`
-  - macOS: `~/Library/Application Support/gollum/cookies.json`
-  - Windows: `%APPDATA%\gollum\cookies.json`
-  - Linux: `~/.config/gollum/cookies.json`
-  - Unix permissions are tightened to `0700` on the directory and `0600` on the cookie file.
+- Account storage: `<user data dir>/gollum/accounts/{user.id}/`
+  - macOS: `~/Library/Application Support/gollum/accounts/{id}/`
+  - Windows: `%APPDATA%\gollum\accounts\{id}\`
+  - Linux: `~/.config/gollum/accounts/{id}/`
+  - Per-account files: `account.json` (`AuthUser` metadata), `cookies.json` (session cookie), and `settings.json` (account-scoped settings).
+  - The account id comes from `/api/me` `user.id`; validate it as ASCII alphanumeric/`-`/`_` (max 128) before using it as a directory name.
+  - Unix permissions are tightened to `0700` on `accounts/`, each account directory, and the gollum data directory, and `0600` on account files/cookies.
+  - Legacy single-account root files (`<gollum data dir>/cookies.json` and `settings.json`) are migrated into `accounts/{id}/` on startup and removed only after a successful migration; never overwrite an existing account's `settings.json`.
 - All project requests to matching hosts must include the session cookie when valid. `ApiClient` handles this centrally.
 - Every unsafe HTTP method (non-GET/HEAD/OPTIONS/TRACE) must send a valid `Origin` header. For `https://login.ebichu.cc`, the origin is `https://login.ebichu.cc`.
 - Error mapping: `400 invalid-email` → `InvalidEmail`, `400 weak-password` → `WeakPassword`, `409 email-taken` → `EmailTaken`, `401 invalid-credentials` → `InvalidCredentials`, `401` with missing session/`invalid-session` → `InvalidSession`, `403` → `ForbiddenOrigin`.
 - `AuthClient::me()` clears the local cookie when the server rejects the session.
 - `AuthClient::logout()` always clears the local cookie, even if the server request fails.
+- Every window belongs to either the single login window or one account (`controller::claim_login_window` / `claim_account_window`). Opening an account window for an account already open focuses the existing window and closes the duplicate.
+- `MainView` logout and account menu `sign out` both call `controller::sign_out_account`: log out off the UI thread, clear the local cookie (removing the account from the local signed-in account list), close that account's window, refresh accounts, and sync menus. Account directories and settings are kept. If no windows remain, the app quits.
 - Client-side validation in the login view: basic email format check and password length of at least 8 characters.
 - Do not log, print, or include passwords, session tokens, or complete `Cookie` / `Set-Cookie` headers in errors or diagnostics.
 - Do not add local `ebichu-login` development endpoints or `localhost:4321` fallbacks; use the production service contract.
 
 ### UI Flow
 
-- Root state in `src/main.rs`: `Restoring`, `LoggedOut`, `LoggedIn { user }`, `Error`.
-- On app start:
-  - no stored session cookie → show `LoginView`
-  - stored cookie → show restoring state, call `/api/me` in the background, then show the app or fall back to login
-- `LoginView` supports both sign-in and registration modes, emits `LoginViewEvent::Authenticated(AuthUser)` on success, disables inputs/buttons while submitting, and displays mapped errors.
-- After login, the app header shows the signed-in user's circular initial avatar on the right, plus the existing counter demo content.
+- Startup and menu policy live in `src/controller.rs` and `src/menu.rs`: the menu model is built from the active account list plus login/account window presence and pushed to macOS menus (`cx.set_menus`) and the Windows tray (`tray::apply_menu`). Call `controller::sync_menus` after any account/window state change.
+- Root bootstrap in `src/views/app.rs` (`AppView`): per-window modes `Auto` (startup), `Login` (`New window` / login window), `Account` (account window).
+  - `Auto` migrates legacy root files, counts active accounts, and opens the sole account's `MainView` when exactly one exists; otherwise (0 or >1) it replaces the root with the login hub.
+  - `Login` opens the login hub directly; `Account(account)` validates the account via `/api/me` and falls back to the login hub with a mapped error.
+- Menu `New window` always opens the login window (focusing an existing login window if present) rather than choosing an account window. Menu entries below `New window` list only currently open windows; each submenu acts on that existing window (`Open` shows/focuses, `Close` closes, `Sign out` closes and signs out). Account submenus are labeled `Account: {email}`. `Toggle fullscreen` toggles native fullscreen on the active window.
+- Closing the last window quits the application (`QuitMode::LastWindowClosed`).
+- Root switching uses `Window::replace_root` with `gpui_kit::base::Root::new(...)` so the Base `Root` is preserved; only `LoginView` and `MainView` are application roots.
+- `LoginView` is the login hub: `Accounts` tab lists signed-in accounts (accounts whose window is already open show an `Active` badge and clicking them focuses that existing window), `Sign in` tab supports sign-in and registration. If a submitted email matches an active account, it shows an alert dialog suggesting to open that account rather than signing in again. Inputs/buttons are disabled while submitting and errors are mapped to English text.
+- `MainView` (`src/views/main.rs`) is a per-account `gpui_kit::base::NavStack` whose root page is `CommonView`; `SettingView` is pushed onto the stack and popped with its `Back` button and receives that account's directory for settings.
+- `CommonView` (`src/views/common.rs`) shows a `Sidebar` on the left and a `Router<CommonRoute>` + `AnyView` content area on the right. Sidebar items switch routes (currently `Location` → `LocationView`); `Settings` emits `CommonViewEvent::OpenSettings` for `MainView` to push `SettingView`; `Log out` emits `CommonViewEvent::Logout`.
+- The `CommonView` header shows the signed-in user's circular initial avatar on the right.
 - Clicking the avatar opens a `PopupMenu` showing the user's e-mail and a `Log out` item.
-- Signing out calls `AuthClient::logout` off the UI thread and returns to the login view.
+- `SettingView` uses gpui-kit's `Settings` component with `General` and `About` pages:
+  - `General` has an `Appearance` group whose `Theme` item uses a horizontal `RadioGroup` for `Light` / `Dark` / `System`.
+  - Theme changes apply immediately, persist to `<gollum data dir>/accounts/{id}/settings.json`, and restore when that account's window is shown; missing/invalid files fall back to `System`.
+  - `System` follows window appearance changes through `Window::observe_window_appearance` installed at window creation.
+  - `About` shows the app version and a `Licenses` group rendering `THIRD_PARTY_LICENSES.md` in a scrollable area.
+  - The `Back` button is in the top bar directly above the settings sidebar; it emits `SettingViewEvent::Back` for `MainView` to pop the stack.
 
 ## Release / CI Notes
 
@@ -113,7 +154,8 @@ Production API contract (see `docs/auth.md` for full details):
 
 - Keep changes minimal and focused; preserve existing behavior unless the task requires changing it.
 - Follow existing module patterns and naming in `src/auth` and `src/api`.
-- All user-visible text must be English: UI labels, buttons, placeholders, menu items, validation messages, error messages, and window titles. `docs/auth.md` is Chinese; `AGENTS.md` is English.
+- Put GPUI views in `src/views/` and reusable GPUI elements in `src/elements/`; prefer existing `gpui-kit` components over custom implementations.
+- All user-visible text must be English: UI labels, buttons, placeholders, menu items, validation messages, error messages, and window titles. `docs/auth.md`, `docs/router.md`, `docs/setting.md`, and `docs/multi-account.md` are Chinese; `AGENTS.md` is English.
 - Add or update tests when changing authentication behavior, cookie handling, or validations.
 - Keep `Cargo.lock` updated when dependencies change; CI builds with `--locked`.
 - Do not commit secrets, tokens, signing certificates, or personal cargo configuration.

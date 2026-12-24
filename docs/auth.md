@@ -146,7 +146,7 @@ dirs = "6"      # 获取用户数据目录
 ```
 
 - `reqwest` 的 `cookies` feature 会引入 `cookie_store` 并提供 `reqwest::cookie::Jar`，自动处理 `Set-Cookie`、`Domain`、`Secure`、过期时间。
-- 跨重启持久化：把 session cookie 保存到用户数据目录下的 `gollum/cookies.json`，启动时读回内存 jar。
+- 跨重启持久化：多账号模式下把每个账号的 session cookie 保存到 `<数据目录>/accounts/{id}/cookies.json`，启动时按账号读回内存 jar。详见 `docs/multi-account.md`。
 
 ### 4.2 模块划分
 
@@ -255,7 +255,18 @@ Cookie 持久化位置采用 Electron `app.getPath("userData")` 风格的 `gollu
 - Windows：`%APPDATA%\gollum`（如 `C:\Users\<user>\AppData\Roaming\gollum`）
 - Linux：`~/.config/gollum`
 
-文件：`<数据目录>/cookies.json`。
+多账号布局（详见 `docs/multi-account.md`）：
+
+```text
+<数据目录>/
+└── accounts/
+    └── {user.id}/
+        ├── account.json      # AuthUser 元数据（id / email / createdAt）
+        ├── cookies.json      # 该账号的 session cookie
+        └── settings.json     # 该账号的应用设置
+```
+
+账号目录名使用 `/api/me` 返回的 `user.id`，不是邮箱。旧版单账号的根目录 `cookies.json` / `settings.json` 会在启动时迁移到 `accounts/{id}/`，迁移成功后删除旧文件。下文的 `cookies.json` 均指当前账号目录下的文件。
 
 路径解析示例（`dirs`）：
 
@@ -300,9 +311,10 @@ pub fn app_data_dir() -> std::path::PathBuf {
 3. 登录/注册成功后，`reqwest` 自动把 `Set-Cookie` 存入 `jar`，之后的请求自动发送 `Cookie`。
 4. 从 `jar.cookies(&url)` 或 `Set-Cookie` 响应头提取 `__Secure-ebichu_session` 的值与过期时间，写入 `cookies.json`。
 5. 启动恢复：
-   - 读取 `cookies.json`；文件不存在、解析失败或已过期则显示登录页；
+   - 扫描 `accounts/`，读取各账号目录下的 `cookies.json`；文件不存在、解析失败或已过期则该账号不可用；
    - 将 cookie 恢复进 jar（用 `jar.add_cookie_str(...)`，带 `Domain=ebichu.cc; Path=/; Secure; HttpOnly; SameSite=Lax`），或后续请求手动附加 `Cookie` 头；
-   - 调用 `me()`，`200` 进入已登录状态，`401` 清理文件并回到登录页。
+   - 调用 `me()`，`200` 进入该账号；`401` 清理该账号文件并回到登录中心。
+   - 仅有一个可用账号时直接进入该账号的 `MainView`；0 个或多个账号时进入带 `Accounts` / `Sign in` tabs 的登录中心。
 6. 登出：调用 `POST /api/logout` 后，无论网络成功与否都删除 `cookies.json` 并清空内存 cookie jar。
 
 如果不想使用 jar，也可以手动管理 token：每次发请求前构造 `Cookie: __Secure-ebichu_session=<token>`，但需要自行处理到期、登出清理和所有域名的 cookie 覆盖，推荐优先使用 jar。
@@ -370,7 +382,7 @@ enum AuthState {
 
 - 只访问 `https://`，禁止关闭 TLS 证书校验。
 - 不在日志、崩溃报告、错误详情中输出密码、token、完整 `Cookie`/`Set-Cookie` 头。
-- session cookie 只保存在 `<数据目录>/gollum/cookies.json`，并限制为当前用户可读（Unix `0600`）；不要存到 localStorage、环境变量或其它配置文件。
+- session cookie 只保存在 `<数据目录>/accounts/{id}/cookies.json`，并限制为当前用户可读（Unix 文件 `0600`、目录 `0700`）；不要存到 localStorage、环境变量或其它配置文件。
 - token 只作为 `Cookie` 头发送，不放进 URL query。
 - 不要在客户端伪造其他 `Origin`；按目标服务配置正确 origin。
 - `SameSite=Lax` 不能阻止同站不同子域 CSRF，因此服务端会强制校验 `Origin`；客户端应严格设置 `Origin`，不要为空。
@@ -379,10 +391,10 @@ enum AuthState {
 ## 6. 实现验收清单
 
 - [ ] 登录、注册、登出、`/api/me` 四个接口封装完成，状态码与错误 `code` 映射正确。
-- [ ] 登录/注册响应中的 `Set-Cookie` 被 cookie jar 保存并持久化到 `<数据目录>/gollum/cookies.json`。
+- [ ] 登录/注册响应中的 `Set-Cookie` 被 cookie jar 保存，并在 `/api/me` 确认账号 id 后持久化到 `<数据目录>/accounts/{id}/cookies.json`。
 - [ ] 后续所有 `*.ebichu.cc` 请求都自动携带 session cookie（或显式附加 Cookie 头）。
 - [ ] 不安全方法均携带合法 `Origin`，不会返回 `403 Forbidden origin`。
-- [ ] 启动时用本地 cookie 调 `/api/me` 恢复登录态；401 会清理文件并回到登录页。
+- [ ] 启动时按可用账号数量进入 `MainView` 或登录中心；用本地 cookie 调 `/api/me` 校验，401 会清理该账号文件并回到登录中心。
 - [ ] 登出会调用服务端撤销接口并清理本地 cookie 文件 + 内存 jar。
 - [ ] token 不写入日志；cookie 文件权限收紧；网络请求不阻塞 GPUI UI 线程。
 - [ ] 只使用生产域名与接口：`https://login.ebichu.cc`、`__Secure-ebichu_session`、`Origin: https://login.ebichu.cc`。
