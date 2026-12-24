@@ -1,0 +1,11 @@
+[package]
+name = "gpui-pre"
+version = "0.3.16"
+edition = "2024"
+
+[lib]
+name = "gpui"
+path = "src/lib.rs"
+
+[dependencies]
+gpui = "=0.3.0"

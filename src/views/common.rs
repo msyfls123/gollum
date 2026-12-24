@@ -14,6 +14,7 @@ use gpui_kit::component::{
 
 use crate::auth::AuthUser;
 use crate::elements::default_avatar;
+use crate::views::home::HomeView;
 use crate::views::location::LocationView;
 use crate::views::router::{Route, Router};
 
@@ -29,35 +30,40 @@ impl EventEmitter<CommonViewEvent> for CommonView {}
 /// Routes available inside the common content area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommonRoute {
+    Home,
     Location,
 }
 
 impl CommonRoute {
-    pub const ALL: &'static [Self] = &[Self::Location];
+    pub const ALL: &'static [Self] = &[Self::Home, Self::Location];
 }
 
 impl Route for CommonRoute {
     fn id(self) -> &'static str {
         match self {
+            Self::Home => "home",
             Self::Location => "location",
         }
     }
 
     fn title(self) -> &'static str {
         match self {
+            Self::Home => "Home",
             Self::Location => "Location",
         }
     }
 
     fn icon(self) -> IconName {
         match self {
+            Self::Home => IconName::House,
             Self::Location => IconName::MapPin,
         }
     }
 
-    fn build_view(self, cx: &mut App) -> gpui::AnyView {
+    fn build_view(self, window: &mut Window, cx: &mut App) -> gpui::AnyView {
         match self {
-            Self::Location => cx.new(|_| LocationView::new()).into(),
+            Self::Home => cx.new(|_| HomeView::new()).into(),
+            Self::Location => cx.new(|cx| LocationView::new(window, cx)).into(),
         }
     }
 }
@@ -72,16 +78,21 @@ pub struct CommonView {
 }
 
 impl CommonView {
-    pub fn new(user: AuthUser, cx: &mut Context<Self>) -> Self {
+    pub fn new(user: AuthUser, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             user,
-            router: Router::new(CommonRoute::Location, cx),
+            router: Router::new(CommonRoute::Home, window, cx),
             collapsed: false,
         }
     }
 
-    fn navigate(&mut self, route: CommonRoute, cx: &mut Context<Self>) {
-        if self.router.navigate(route, cx) {
+    fn navigate(
+        &mut self,
+        route: CommonRoute,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.router.navigate(route, window, cx) {
             cx.notify();
         }
     }
@@ -130,8 +141,8 @@ impl CommonView {
                     .id(route.id())
                     .icon(route.icon())
                     .active(active)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.navigate(route, cx);
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.navigate(route, window, cx);
                     })),
             );
         }
@@ -240,7 +251,10 @@ mod tests {
 
     #[test]
     fn common_route_metadata_is_stable() {
-        assert_eq!(CommonRoute::ALL, &[CommonRoute::Location]);
+        assert_eq!(CommonRoute::ALL, &[CommonRoute::Home, CommonRoute::Location]);
+        assert_eq!(CommonRoute::Home.id(), "home");
+        assert_eq!(CommonRoute::Home.title(), "Home");
+        assert_eq!(CommonRoute::Home.icon(), IconName::House);
         assert_eq!(CommonRoute::Location.id(), "location");
         assert_eq!(CommonRoute::Location.title(), "Location");
         assert_eq!(CommonRoute::Location.icon(), IconName::MapPin);

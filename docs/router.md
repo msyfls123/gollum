@@ -11,11 +11,11 @@
   - 从 `CommonView` 侧边栏点击 `Settings` 时，将 `SettingView` push 进栈；
   - `SettingView` 的 `Back` 按钮将 `SettingView` pop 出栈，回到 `CommonView`。
 - `CommonView` 内部实现 `Sidebar` + `ContentView` 布局：
-  - 左侧侧边栏展示导航项（如 `Location`、`Settings`），支持折叠；
+  - 左侧侧边栏展示导航项（`Home`、`Location` 与 `Settings`），支持折叠；
   - 折叠后头部 logo 变为黑色圆角方块（内含字母 `g`），导航项仅显示图标；
   - 右侧内容区由一个自定义 `Router<R>` 管理，当前页面以 `gpui::AnyView` 持有；
   - 内容区标题前提供 `SidebarToggleButton`，图标随折叠状态切换；
-  - 点击 `Location` 在内容区加载 `LocationView`。
+  - 默认进入 `Home`（`HomeView`），点击 `Location` 在内容区加载 `LocationView`。
 - 所有用户可见文本使用英文；UI 优先使用 `gpui-kit` 已有组件与主题 token。
 
 ## 2. 页面结构总览
@@ -29,7 +29,8 @@ graph TD
     Main --> Setting["SettingView (NavStack push 页面)"]
     Common --> Sidebar["Sidebar"]
     Common --> Content["ContentView: Router<CommonRoute> + AnyView"]
-    Sidebar -->|"Location"| Location["LocationView"]
+    Sidebar -->|"Home (默认)"| Home["HomeView"]
+    Sidebar -->|"Location"| Location["LocationView (操作共享 LocationService)"]
     Sidebar -->|"Settings"| Setting
     Setting -->|"Back: NavStack.pop"| Common
     Common -->|"Log out"| Login
@@ -93,7 +94,7 @@ sequenceDiagram
     LV->>LV: 后台 /api/me 校验或 AccountStore 认证
     LV->>MV: 成功后替换根视图
     MV->>NS: push(CommonView, Immediate)
-    NS-->>U: 展示 Sidebar + LocationView
+    NS-->>U: 展示 Sidebar + HomeView（默认路由）
 ```
 
 ## 4. MainView 与 NavStack
@@ -118,7 +119,7 @@ sequenceDiagram
 - 文件：`src/views/common.rs`。
 - 左侧为 `gpui_kit::component::sidebar::Sidebar`，宽度约 220px，启用图标折叠（collapsed 宽度 48px），包含：
   - 头部：展开时显示 `gollum`，折叠时显示黑色圆角方块与字母 `g`；
-  - 路由菜单项，由 `CommonRoute::ALL` 生成（当前为 `Location`）；
+  - 路由菜单项，由 `CommonRoute::ALL` 生成（当前为 `Home` 和 `Location`，默认进入 `Home`）；
   - `Settings` 菜单项（点击发射 `CommonViewEvent::OpenSettings`）；
   - 折叠状态下菜单项只保留图标，由 `SidebarMenu` / `SidebarMenuItem` 自动处理。
 - 右侧为内容列：
@@ -136,7 +137,7 @@ pub trait Route: Copy + PartialEq + 'static {
     fn id(self) -> &'static str;
     fn title(self) -> &'static str;
     fn icon(self) -> gpui_kit::assets::IconName;
-    fn build_view(self, cx: &mut App) -> AnyView;
+    fn build_view(self, window: &mut Window, cx: &mut App) -> AnyView;
 }
 ```
 
@@ -150,17 +151,18 @@ pub struct Router<R: Route> {
 ```
 
 - 关键行为：
-  - `Router::new(route, cx)`：通过 `route.build_view(cx)` 构造初始 `AnyView`；
+  - `Router::new(route, window, cx)`：通过 `route.build_view(window, cx)` 构造初始 `AnyView`（需要窗口上下文的页面如 `LocationView` 可直接创建 `InputState`）；
   - `Router::route()`：返回当前路由；
   - `Router::content()`：返回当前 `AnyView` 克隆用于渲染；
-  - `Router::navigate(route, cx)`：路由变化时重新 `build_view` 并返回 `true`，相同路由返回 `false` 避免重复重建。
+  - `Router::navigate(route, window, cx)`：路由变化时重新 `build_view` 并返回 `true`，相同路由返回 `false` 避免重复重建。
 - 侧边栏点击路由项调用 `CommonView::navigate`，后者更新 `Router` 并在变化时 `cx.notify()`。
 
 ### 5.3 路由表
 
 | 路由 | `id` | 标题 | 图标 | 页面视图 |
 | --- | --- | --- | --- | --- |
-| `CommonRoute::Location` | `location` | `Location` | `MapPin` | `LocationView` (`src/views/location.rs`) |
+| `CommonRoute::Home` | `home` | `Home` | `House` | `HomeView` (`src/views/home.rs`，默认路由) |
+| `CommonRoute::Location` | `location` | `Location` | `MapPin` | `LocationView` (`src/views/location.rs`，操作共享 `LocationService`) |
 
 新增页面时：
 1. 在 `CommonRoute` 增加枚举值；
@@ -177,7 +179,8 @@ pub struct Router<R: Route> {
 | `src/views/main.rs` | `MainView` | `NavStack` 容器；管理 `CommonView` / `SettingView` 的 push/pop 与登出 |
 | `src/views/common.rs` | `CommonView` | Sidebar + ContentView 布局、路由导航、账户头像与退出菜单 |
 | `src/views/router.rs` | `Route` / `Router<R>` | 自定义路由抽象与 `AnyView` 内容管理 |
-| `src/views/location.rs` | `LocationView` | `Location` 路由页面（含简单的计数器演示内容） |
+| `src/views/home.rs` | `HomeView` | `Home` 路由页面（原占位演示内容，默认进入） |
+| `src/views/location.rs` | `LocationView` | `Location` 路由页面：观察共享 `LocationService`，展示定位结果与错误，支持发起 IP 定位请求和手动设置/清除 location |
 | `src/views/settings.rs` | `SettingView` | 基于 `Settings` 组件的设置页面：`General`（主题）与 `About`（版本、许可证）；顶部 `Back` 栏位于 sidebar 上方 |
 | `src/views/mod.rs` | 模块导出 | 统一导出视图与事件类型 |
 
@@ -194,7 +197,7 @@ pub struct Router<R: Route> {
 ### 7.2 交互流程
 
 1. **登录或选择账号成功**：`LoginView` 后台校验/认证成功 → 替换根视图为该账号的 `MainView` → `MainView` 创建并 push `CommonView`。
-2. **切换 Location**：`Sidebar` 的 `Location` 项被点击 → `CommonView::navigate(CommonRoute::Location)` → `Router` 更新 `AnyView` → 内容区渲染 `LocationView`。
+2. **切换页面**：`Sidebar` 的 `Home` / `Location` 项被点击 → `CommonView::navigate(route, window, cx)` → `Router` 更新 `AnyView` → 内容区渲染对应的 `HomeView` / `LocationView`。
 3. **进入设置**：`Sidebar` 的 `Settings` 项被点击 → 发射 `CommonViewEvent::OpenSettings` → `MainView` 创建 `SettingView` 并 `NavStack.push` → 全屏展示 `SettingView`。
 4. **返回**：`SettingView` 的 `Back` 按钮 → 发射 `SettingViewEvent::Back` → `MainView` 调用 `NavStack.pop` → 回到 `CommonView`。
 5. **登出**：头像菜单的 `Log out` → 发射 `CommonViewEvent::Logout` → `controller::sign_out_account` 后台登出并清理该账号 cookie → 关闭账号窗口并同步菜单（若为最后一个窗口则退出应用）。
@@ -241,8 +244,8 @@ sequenceDiagram
 - [x] 启动时迁移旧版数据并按账号数量决定根视图：1 个有效账号进入 `MainView`，0 个或多个账号进入登录中心 `LoginView`。
 - [x] 登录或选择已有账号成功后替换窗口根视图进入对应账号的 `MainView`。
 - [x] `MainView` 使用 `NavStack`，默认页面为 `CommonView`。
-- [x] `CommonView` 左侧为 `Sidebar`，右侧内容区由自定义 `Router<CommonRoute>` + `AnyView` 管理。
-- [x] 点击 `Location` 在内容区加载 `LocationView`。
+- [x] `CommonView` 左侧为 `Sidebar`，右侧内容区由自定义 `Router<CommonRoute>` + `AnyView` 管理，默认路由为 `Home`（`HomeView`）。
+- [x] 点击 `Location` 在内容区加载 `LocationView`，并通过共享 `LocationService` 展示/操作定位。
 - [x] 点击 `Settings` 将 `SettingView` push 到 `NavStack`。
 - [x] `SettingView` 的 `Back` 按钮 pop 回 `CommonView`。
 - [x] 头像菜单保留邮箱与 `Log out`，登出由 `controller::sign_out_account` 处理并关闭该账号窗口，清理本地 cookie。

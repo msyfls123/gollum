@@ -51,6 +51,7 @@ cargo test --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/cr
   - `business` (`src/business/`) — domain logic:
     - `auth` (`src/business/auth/`) — authentication client, cookie parsing/persistence, `AuthUser` / `AuthError`, and the default gollum data directory.
     - `accounts` — `Account` / `AccountStore`: per-account persistence under `<gollum data dir>/accounts/{id}/` (`account.json`, `cookies.json`, `settings.json`), login/register binding via `/api/me`, and legacy single-account migration.
+    - `location` (`src/business/location/`) — shared application `LocationService` (GPUI entity held by `AppController`), `LocationCache` persisted at `<gollum data dir>/location.json`, `LocationProvider` abstraction, `IpInfoProvider` (`https://ipinfo.io/json`, never carrying ebichu cookies), reserved `SystemLocationProvider` (currently `Unsupported`), coordinate validation, and manual location override.
   - `app` (`src/app/`) — application lifecycle and platform shell:
     - `controller` — `AppController` GPUI `Global`: active account snapshot, login/account window tracking, startup window policy, sign-out, window-close cleanup, and menu synchronization.
     - `menu` — platform-independent menu model (`MenuAction`, `MenuEntry`, `MenuBarModel`), GPUI menu conversion/actions, action registration and dispatch.
@@ -60,8 +61,9 @@ cargo test --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/cr
     - `login` — `LoginView` login hub with `Accounts` / `Sign in` tabs; lists signed-in accounts, handles sign-in/registration, and prompts with an alert dialog when the entered e-mail is already signed in.
     - `main` — `MainView` shell backed by `gpui_kit::base::NavStack`, rooted at `CommonView`, pushing `SettingView`, and delegating `Log out` to `controller::sign_out_account`.
     - `common` — `CommonView`: sidebar + content area; `CommonRoute` / `Router` live here.
-    - `router` — custom `Route` trait and `Router<R>` holding the current route and `AnyView` content.
-    - `location` — `LocationView` page loaded by the `Location` route.
+    - `router` — custom `Route` trait and `Router<R>` holding the current route and `AnyView` content; `Route::build_view` receives `&mut Window` so pages can create `InputState`.
+    - `home` — `HomeView` placeholder page loaded by the default `Home` route.
+    - `location` — `LocationView` operating on the shared `LocationService`: lazily loads a `gpui-maps` map (65% of window viewport height, min 320px) after the view switch completes (style compilation off the UI thread), centers it on the current location at a ~10km span showing Liberty administrative boundaries, auto-requests IP geolocation once when no cached location exists, and keeps IP/manual controls inside a `gpui-kit` `Accordion` (`.h_auto().flex_shrink_0()` so it fits its content inside a scrollable column). Clicking the map only places a pending anchor; the `Confirm`/`Cancel` bar outside the map commits it to `LocationService` or discards it. Zoom in/out and `Go to current location` `Button` controls float vertically centered on the map's right edge (recenter uses the service's current location, never the pending anchor; zoom is a 1.0-step `MapView::ease_to`, clamped 1.0–18.0). The map is created with `MapView::set_present_in_scene(true)` so it draws inside GPUI's scene: overlay controls paint above it and a pushed `SettingView` covers it instead of the native map layer floating over Settings.
     - `settings` — `SettingView` built with gpui-kit's `Settings` component per account directory: `General` (theme `RadioGroup`) and `About` (version and scrollable `Licenses` group); a `Back` bar sits above the component's sidebar.
     - `mod` — exports views and event types from `src/views/mod.rs`.
   - `elements` — reusable GPUI element components (`src/elements/`, including `default_avatar`). Place small, composable UI building blocks here when they are reused across views.
@@ -70,12 +72,15 @@ cargo test --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/cr
 - `docs/auth.md` is the authoritative authentication specification and design document (written in Chinese). Keep implementation consistent with it.
 - `docs/router.md` describes the root view switching, `MainView` `NavStack`, and `CommonView` `Router` architecture (written in Chinese). Keep implementation consistent with it.
 - `docs/setting.md` describes the settings view and theme preference design (written in Chinese); it is implemented.
+- `docs/location.md` describes the shared `LocationService`, IP/system location providers, `Location Cache`, and manual location design (written in Chinese); implemented in `src/business/location/` and `src/views/location.rs`.
 - `docs/multi-account.md` describes the multi-account design, storage layout, startup policy, login hub, menu/tray model, and legacy migration (written in Chinese); keep implementation consistent with it.
 - `tests/auth_flow.rs` contains end-to-end tests against a scripted fake HTTP server, including account store login and legacy migration flows.
+- `tests/location_flow.rs` contains fake HTTP server tests for the ipinfo provider (request path, headers, no cookies, parsing, HTTP error mapping).
 
 ## Dependency and GPUI Conventions
 
 - `gpui` is aligned with `gpui-kit = "1.1.0"` (`gpui = "0.3.0"`). Prefer using APIs re-exported through `gpui_kit` rather than adding duplicate GPUI-family dependencies.
+- `gpui-maps = "0.9.2"` is used for the Location globe with `default-features = false, features = ["sprite_http_fetch"]` (no MBTiles/GeoParquet). It pins `gpui-pre = "=0.3.16"`; the local `vendor/gpui-pre` crate (`name = "gpui-pre"`, `lib name = "gpui"`, `pub use gpui::*;`) and `[patch.crates-io] gpui-pre = { path = "vendor/gpui-pre" }` keep it on the project's single `gpui 0.3.0`. Keep this patch when adding map code, and keep its tokio `Runtime` alive for as long as any `MapView` exists.
 - Component imports come from `gpui_kit::component` (for example `component::input::{Input, InputState}`, `component::button::{Button, ButtonVariants}`).
 - **Prefer existing `gpui-kit` components over hand-rolled UI**: before building a control from raw `div()`s, check `gpui_kit::component` for an existing component (for example `Button`, `Input`, `Radio`/`RadioGroup`, `Settings`/`SettingPage`/`SettingGroup`/`SettingItem`, `PopupMenu`/`PopupMenuItem`, `Label`, `Spinner`, `Avatar`, `GroupBox`, `Switch`, `Checkbox`). Use `gpui-kit` components and their built-in variants/states unless the library genuinely lacks the capability. If a custom element is unavoidable and reusable, put it in `src/elements/`.
 - **Directory conventions for UI code**:
@@ -134,7 +139,8 @@ Production API contract (see `docs/auth.md` for full details):
 - Root switching uses `Window::replace_root` with `gpui_kit::base::Root::new(...)` so the Base `Root` is preserved; only `LoginView` and `MainView` are application roots.
 - `LoginView` is the login hub: `Accounts` tab lists signed-in accounts (accounts whose window is already open show an `Active` badge and clicking them focuses that existing window), `Sign in` tab supports sign-in and registration. If a submitted email matches an active account, it shows an alert dialog suggesting to open that account rather than signing in again. Inputs/buttons are disabled while submitting and errors are mapped to English text.
 - `MainView` (`src/views/main.rs`) is a per-account `gpui_kit::base::NavStack` whose root page is `CommonView`; `SettingView` is pushed onto the stack and popped with its `Back` button and receives that account's directory for settings.
-- `CommonView` (`src/views/common.rs`) shows a `Sidebar` on the left and a `Router<CommonRoute>` + `AnyView` content area on the right. Sidebar items switch routes (currently `Location` → `LocationView`); `Settings` emits `CommonViewEvent::OpenSettings` for `MainView` to push `SettingView`; `Log out` emits `CommonViewEvent::Logout`.
+- `CommonView` (`src/views/common.rs`) shows a `Sidebar` on the left and a `Router<CommonRoute>` + `AnyView` content area on the right. Sidebar items switch routes (default `Home` → `HomeView`, `Location` → `LocationView`); `Settings` emits `CommonViewEvent::OpenSettings` for `MainView` to push `SettingView`; `Log out` emits `CommonViewEvent::Logout`.
+- `LocationService` is created once in `controller::init` and stored in `AppController`; `controller::location_service(cx)` returns the shared `Entity<LocationService>`. All windows observe the same cache and manual override; ipinfo requests run in `cx.background_spawn` and never send ebichu session cookies.
 - The `CommonView` header shows the signed-in user's circular initial avatar on the right.
 - Clicking the avatar opens a `PopupMenu` showing the user's e-mail and a `Log out` item.
 - `SettingView` uses gpui-kit's `Settings` component with `General` and `About` pages:
@@ -146,6 +152,7 @@ Production API contract (see `docs/auth.md` for full details):
 
 ## Release / CI Notes
 
+- `.github/workflows/verify.yml` runs `cargo check --all-targets --locked` and `cargo test --locked` on `macos-latest` and `windows-latest` for pushes to `main`, pull requests, and `workflow_dispatch`.
 - `.github/workflows/release.yml` builds release binaries for:
   - `aarch64-apple-darwin`
   - `x86_64-apple-darwin`

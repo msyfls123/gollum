@@ -23,11 +23,11 @@ pub struct MainView {
 impl MainView {
     pub fn new(
         account: Account,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let stack = cx.new(|_| NavStackState::new());
-        let common = cx.new(|cx| CommonView::new(account.user.clone(), cx));
+        let common = cx.new(|cx| CommonView::new(account.user.clone(), window, cx));
         let common_subscription = cx.subscribe_in(
             &common,
             window,
