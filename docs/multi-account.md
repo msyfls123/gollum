@@ -1,6 +1,6 @@
 # 多账号模式设计（Multi-account）
 
-> 状态：已实现。本文档描述 gollum 从单账号切换为多账号模式的存储结构、启动策略、登录中心、菜单/托盘与旧数据迁移。实现位于 `src/business/accounts.rs`、`src/app/controller.rs`、`src/app/menu.rs`、`src/app/tray.rs`、`src/views/app.rs`、`src/views/login.rs`、`src/views/main.rs` 与 `src/common/settings.rs`。
+> 状态：已实现。本文档描述 gollum 从单账号切换为多账号模式的存储结构、启动策略、登录中心、菜单/托盘与旧数据迁移。实现位于 `crates/gollum-auth/src/accounts.rs`、`apps/desktop/src/app/controller.rs`、`apps/desktop/src/app/menu.rs`、`apps/desktop/src/app/tray.rs`、`apps/desktop/src/views/app.rs`、`apps/desktop/src/views/login.rs`、`apps/desktop/src/views/main.rs`、`crates/gollum-storage/src/settings.rs` 与 `apps/desktop/src/common/settings.rs`。
 
 ## 1. 命名：多账号不是多租户
 
@@ -67,7 +67,7 @@
 
 ### 3.1 AccountStore
 
-`AccountStore` 是账号持久化的入口（`src/business/accounts.rs`）：
+`AccountStore` 是账号持久化的入口（`crates/gollum-auth/src/accounts.rs`）：
 
 | 能力 | 说明 |
 | --- | --- |
@@ -103,7 +103,7 @@ flowchart TD
 
 ## 4. 启动策略
 
-启动入口 `src/main.rs` 设置退出模式后调用 `controller::init` 与 `controller::open_startup_window`：
+启动入口 `apps/desktop/src/main.rs` 设置退出模式后调用 `controller::init` 与 `controller::open_startup_window`：
 
 - 所有平台使用 `QuitMode::LastWindowClosed`：关闭最后一个窗口后应用退出（菜单栏/托盘随之结束）。
 - 初始窗口根视图为 `AppView`（`StartupMode::Auto`）；菜单 `Window -> New window` 则直接以 `StartupMode::Login` 打开登录窗口。
@@ -151,7 +151,7 @@ flowchart TD
 
 ## 6. 菜单与托盘
 
-菜单模型与平台无关，定义在 `src/app/menu.rs`（`MenuAction` / `MenuEntry` / `MenuBarModel`），由 `build_menu_model(accounts, login_open, open_account_ids)` 生成：
+菜单模型与平台无关，定义在 `apps/desktop/src/app/menu.rs`（`MenuAction` / `MenuEntry` / `MenuBarModel`），由 `build_menu_model(accounts, login_open, open_account_ids)` 生成：
 
 ```text
 Gollum
@@ -186,7 +186,7 @@ Window
   - `Secondary+W`：关闭当前聚焦的窗口（先 `Secondary+1` / `Secondary+2` 选择窗口，再 `Secondary+W` 即关闭对应索引的窗口）。
 - 菜单末尾提供 `Toggle fullscreen`，调用活动窗口的 `Window::toggle_fullscreen()`（用于进入/退出原生全屏）。
 - `Quit` 退出整个应用。macOS 通过 `cx.set_menus(...)` 应用到顶部菜单，菜单快捷键由 GPUI keymap 根据 `secondary-*` 绑定自动展示；Windows 托盘使用同一菜单模型与 accelerator 显示快捷键（`Ctrl+...`）。`New window`、窗口 `Open` / `Close`、`Sign out` 与 `Toggle fullscreen` 通过 GPUI action 分发。
-- Windows 通过 `src/app/tray.rs` 创建托盘图标（运行时生成黑色圆角方块加字母 `g` 的 32x32 图标），使用 `tray-icon` 构建同一菜单模型；托盘菜单事件在前台任务中轮询并转换为 `MenuAction` 分发。
+- Windows 通过 `apps/desktop/src/app/tray.rs` 创建托盘图标（运行时生成黑色圆角方块加字母 `g` 的 32x32 图标），使用 `tray-icon` 构建同一菜单模型；托盘菜单事件在前台任务中轮询并转换为 `MenuAction` 分发。
 - macOS 的 `Window` 菜单用于展示窗口与账号操作。GPUI 的 macOS 实现会把名称严格等于 `Window` 的菜单注册为 `NSApp.windowsMenu`，AppKit 随后会自动注入 Minimize / Zoom / Move & Resize 等系统菜单项；为避免这些系统项，`menu::to_gpui_menus` 在 macOS 下给该菜单名称追加零宽空格（可见标题仍为 `Window`），并自行提供 `Toggle fullscreen`。
 
 ### 6.1 菜单同步时机
@@ -203,7 +203,7 @@ Window
 
 ## 7. 窗口与控制器
 
-`AppController`（`src/app/controller.rs`，GPUI `Global`）保存：
+`AppController`（`apps/desktop/src/app/controller.rs`，GPUI `Global`）保存：
 
 - `store: Option<AccountStore>` 与致命初始化错误；
 - `accounts: Vec<Account>` 当前活跃账号快照；
@@ -245,16 +245,17 @@ Window
 
 | 文件 | 职责 |
 | --- | --- |
-| `src/business/accounts.rs` | `Account` / `AccountStore`、多账号目录读写、登录/注册落地、旧版迁移 |
-| `src/app/controller.rs` | `AppController` 全局状态、窗口归属与关闭、启动策略、登出、菜单同步 |
-| `src/app/menu.rs` | 平台无关菜单模型、GPUI action 定义与分发、菜单单元测试 |
-| `src/app/tray.rs` | Windows 托盘图标、菜单构建与事件轮询（仅在 `target_os = "windows"` 编译） |
-| `src/views/app.rs` | 启动门控 `AppView`、`show_login_view` / `show_main_view` 根视图替换 |
-| `src/views/login.rs` | 多账号登录中心：Accounts / Sign in tabs、重复登录提示、认证流程 |
-| `src/views/main.rs` | 账号窗口主壳：`NavStack`、`CommonView` / `SettingView`、登出委托 |
-| `src/common/settings.rs` | 账号级 `settings.json` 路径、主题偏好读写与应用、旧版设置路径辅助 |
-| `src/views/settings.rs` | 账号级设置页面：General 主题与 About / Licenses |
-| `src/main.rs` | 应用入口：`QuitMode::LastWindowClosed`、初始化 settings/controller 并打开初始窗口 |
+| `crates/gollum-auth/src/accounts.rs` | `Account` / `AccountStore`、多账号目录读写、登录/注册落地、旧版迁移 |
+| `apps/desktop/src/app/controller.rs` | `AppController` 全局状态、窗口归属与关闭、启动策略、登出、菜单同步 |
+| `apps/desktop/src/app/menu.rs` | 平台无关菜单模型、GPUI action 定义与分发、菜单单元测试 |
+| `apps/desktop/src/app/tray.rs` | Windows 托盘图标、菜单构建与事件轮询（仅在 `target_os = "windows"` 编译） |
+| `apps/desktop/src/views/app.rs` | 启动门控 `AppView`、`show_login_view` / `show_main_view` 根视图替换 |
+| `apps/desktop/src/views/login.rs` | 多账号登录中心：Accounts / Sign in tabs、重复登录提示、认证流程 |
+| `apps/desktop/src/views/main.rs` | 账号窗口主壳：`NavStack`、`CommonView` / `SettingView`、登出委托 |
+| `crates/gollum-storage/src/settings.rs` | 账号级 `settings.json` 路径、主题偏好读写、旧版设置路径辅助 |
+| `apps/desktop/src/common/settings.rs` | GPUI 主题状态、应用主题偏好与系统外观同步（从 storage 重导出设置类型） |
+| `apps/desktop/src/views/settings.rs` | 账号级设置页面：General 主题与 About / Licenses |
+| `apps/desktop/src/main.rs` | 应用入口：`QuitMode::LastWindowClosed`、初始化 settings/controller 并打开初始窗口 |
 
 ## 10. 验收点
 

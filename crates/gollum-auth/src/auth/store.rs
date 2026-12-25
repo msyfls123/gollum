@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gollum_storage::{ensure_private_dir, write_private_file};
+
 use crate::auth::{AuthError, SessionCookie};
 
 const COOKIE_FILE_NAME: &str = "cookies.json";
@@ -14,39 +16,6 @@ pub(crate) fn now_unix_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// Electron `app.getPath("userData")`-style data directory, joined with `gollum`.
-///
-/// - macOS: `~/Library/Application Support/gollum`
-/// - Windows: `%APPDATA%\gollum`
-/// - Linux: `~/.config/gollum`
-pub fn default_app_data_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        dirs::data_dir().map(|dir| dir.join("gollum"))
-    }
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    {
-        dirs::config_dir().map(|dir| dir.join("gollum"))
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    {
-        dirs::config_dir()
-            .or_else(dirs::data_dir)
-            .map(|dir| dir.join("gollum"))
-    }
-}
-
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-}
-
-#[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> std::io::Result<()> {
-    Ok(())
-}
-
 pub struct SessionCookieStore {
     data_dir: PathBuf,
     cookie_path: PathBuf,
@@ -55,8 +24,7 @@ pub struct SessionCookieStore {
 
 impl SessionCookieStore {
     pub fn new(data_dir: PathBuf) -> Result<Self, AuthError> {
-        fs::create_dir_all(&data_dir)?;
-        set_mode(&data_dir, 0o700)?;
+        ensure_private_dir(&data_dir)?;
         let cookie_path = data_dir.join(COOKIE_FILE_NAME);
         let cookie = load_cookie(&cookie_path)?;
         Ok(Self {
@@ -93,19 +61,9 @@ impl SessionCookieStore {
     }
 
     pub fn set(&self, cookie: SessionCookie) -> Result<(), AuthError> {
-        fs::create_dir_all(&self.data_dir)?;
-        set_mode(&self.data_dir, 0o700)?;
-
+        ensure_private_dir(&self.data_dir)?;
         let json = serde_json::to_vec_pretty(&cookie)?;
-        let tmp_path = self.cookie_path.with_extension("json.tmp");
-        fs::write(&tmp_path, &json)?;
-        set_mode(&tmp_path, 0o600)?;
-
-        if self.cookie_path.exists() {
-            fs::remove_file(&self.cookie_path)?;
-        }
-        fs::rename(&tmp_path, &self.cookie_path)?;
-        set_mode(&self.cookie_path, 0o600)?;
+        write_private_file(&self.cookie_path, &json)?;
 
         *self.cookie.write().expect("cookie store lock poisoned") = Some(cookie);
         Ok(())
@@ -145,6 +103,7 @@ fn load_cookie(path: &Path) -> Result<Option<SessionCookie>, AuthError> {
 mod tests {
     use super::*;
     use crate::auth::SESSION_COOKIE_NAME;
+    use crate::auth::default_app_data_dir;
 
     fn sample_cookie(expires_at: i64) -> SessionCookie {
         SessionCookie {

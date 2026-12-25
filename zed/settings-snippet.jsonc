@@ -1,0 +1,20 @@
+{
+  "lsp": {
+    "rust-analyzer": {
+      "initialization_options": {
+        "checkOnSave": false,
+        "cargo": {
+          "allTargets": false
+        },
+        "check": {
+          "workspace": false
+        },
+        "diagnostics": {
+          "experimental": {
+            "enable": true
+          }
+        }
+      }
+    }
+  }
+}

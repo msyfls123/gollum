@@ -40,7 +40,7 @@ graph TD
 
 ### 3.1 启动阶段
 
-1. `main.rs` 创建窗口，初始根视图为 `AppView`（`src/views/app.rs`）。
+1. `main.rs` 创建窗口，初始根视图为 `AppView`（`apps/desktop/src/views/app.rs`）。
 2. `AppView` 是一个轻量启动门控视图，负责会话判断、迁移与根视图替换：
    - 数据目录/store 初始化失败：渲染启动错误页面。
    - `StartupMode::Auto`（仅启动时）：后台迁移旧版单账号数据并统计可用账号：
@@ -99,7 +99,7 @@ sequenceDiagram
 
 ## 4. MainView 与 NavStack
 
-- 文件：`src/views/main.rs`。
+- 文件：`apps/desktop/src/views/main.rs`。
 - `MainView` 持有：
   - `account: Account`：当前窗口所属账号；
   - `stack: Entity<NavStackState>`：`gpui-kit::base::NavStackState`；
@@ -116,7 +116,7 @@ sequenceDiagram
 
 ### 5.1 布局
 
-- 文件：`src/views/common.rs`。
+- 文件：`apps/desktop/src/views/common.rs`。
 - 左侧为 `gpui_kit::component::sidebar::Sidebar`，宽度约 220px，启用图标折叠（collapsed 宽度 48px），包含：
   - 头部：展开时显示 `gollum`，折叠时显示黑色圆角方块与字母 `g`；
   - 路由菜单项，由 `CommonRoute::ALL` 生成（当前为 `Home` 和 `Location`，默认进入 `Home`）；
@@ -129,7 +129,7 @@ sequenceDiagram
 
 ### 5.2 自定义 Route 与 Router
 
-- 文件：`src/views/router.rs`。
+- 文件：`apps/desktop/src/views/router.rs`。
 - `Route` trait 定义页面元信息与构造逻辑：
 
 ```rust
@@ -161,8 +161,8 @@ pub struct Router<R: Route> {
 
 | 路由 | `id` | 标题 | 图标 | 页面视图 |
 | --- | --- | --- | --- | --- |
-| `CommonRoute::Home` | `home` | `Home` | `House` | `HomeView` (`src/views/home.rs`，默认路由) |
-| `CommonRoute::Location` | `location` | `Location` | `MapPin` | `LocationView` (`src/views/location.rs`，操作共享 `LocationService`) |
+| `CommonRoute::Home` | `home` | `Home` | `House` | `HomeView` (`apps/desktop/src/views/home.rs`，默认路由) |
+| `CommonRoute::Location` | `location` | `Location` | `MapPin` | `LocationView` (`apps/desktop/src/views/location.rs`，操作共享 `LocationService`) |
 
 新增页面时：
 1. 在 `CommonRoute` 增加枚举值；
@@ -174,15 +174,15 @@ pub struct Router<R: Route> {
 
 | 文件 | 类型 | 职责 |
 | --- | --- | --- |
-| `src/views/app.rs` | `AppView` | 启动门控：迁移、账号数量策略、会话校验、恢复中 spinner、启动错误页；通过辅助函数替换根视图 |
-| `src/views/login.rs` | `LoginView` | 多账号登录中心：`Accounts` / `Sign in` tabs、账号列表（已打开窗口的账号带 `Active` 标记，点击聚焦已有窗口）、重复登录提示、登录/注册表单与后台认证 |
-| `src/views/main.rs` | `MainView` | `NavStack` 容器；管理 `CommonView` / `SettingView` 的 push/pop 与登出 |
-| `src/views/common.rs` | `CommonView` | Sidebar + ContentView 布局、路由导航、账户头像与退出菜单 |
-| `src/views/router.rs` | `Route` / `Router<R>` | 自定义路由抽象与 `AnyView` 内容管理 |
-| `src/views/home.rs` | `HomeView` | `Home` 路由页面（原占位演示内容，默认进入） |
-| `src/views/location.rs` | `LocationView` | `Location` 路由页面：观察共享 `LocationService`，展示定位结果与错误，支持发起 IP 定位请求和手动设置/清除 location |
-| `src/views/settings.rs` | `SettingView` | 基于 `Settings` 组件的设置页面：`General`（主题）与 `About`（版本、许可证）；顶部 `Back` 栏位于 sidebar 上方 |
-| `src/views/mod.rs` | 模块导出 | 统一导出视图与事件类型 |
+| `apps/desktop/src/views/app.rs` | `AppView` | 启动门控：迁移、账号数量策略、会话校验、恢复中 spinner、启动错误页；通过辅助函数替换根视图 |
+| `apps/desktop/src/views/login.rs` | `LoginView` | 多账号登录中心：`Accounts` / `Sign in` tabs、账号列表（已打开窗口的账号带 `Active` 标记，点击聚焦已有窗口）、重复登录提示、登录/注册表单与后台认证 |
+| `apps/desktop/src/views/main.rs` | `MainView` | `NavStack` 容器；管理 `CommonView` / `SettingView` 的 push/pop 与登出 |
+| `apps/desktop/src/views/common.rs` | `CommonView` | Sidebar + ContentView 布局、路由导航、账户头像与退出菜单 |
+| `apps/desktop/src/views/router.rs` | `Route` / `Router<R>` | 自定义路由抽象与 `AnyView` 内容管理 |
+| `apps/desktop/src/views/home.rs` | `HomeView` | `Home` 路由页面（原占位演示内容，默认进入） |
+| `apps/desktop/src/views/location.rs` | `LocationView` | `Location` 路由页面：观察共享 `LocationService`，展示定位结果与错误，支持发起 IP 定位请求和手动设置/清除 location |
+| `apps/desktop/src/views/settings.rs` | `SettingView` | 基于 `Settings` 组件的设置页面：`General`（主题）与 `About`（版本、许可证）；顶部 `Back` 栏位于 sidebar 上方 |
+| `apps/desktop/src/views/mod.rs` | 模块导出 | 统一导出视图与事件类型 |
 
 ## 7. 事件与交互
 
@@ -233,7 +233,7 @@ sequenceDiagram
 ## 9. 约束与约定
 
 - 用户可见文本全部使用英文。
-- 视图放在 `src/views/`，可复用元素放在 `src/elements/`。
+- 视图放在 `apps/desktop/src/views/`，可复用元素放在 `apps/desktop/src/elements/`。
 - 优先使用 `gpui-kit` 组件：`NavStack`、`Sidebar`、`SidebarMenu`、`SidebarMenuItem`、`Button`、`PopupMenu`、`Spinner` 等。
 - 颜色使用主题 token（`cx.theme()`），仅默认头像调色板沿用 `avatar_for` 的确定性颜色。
 - `SettingView` 使用 `gpui-kit` 的 `Settings` 组件实现 `docs/setting.md` 中的 `General` / `About` 页面，并在组件 sidebar 上方提供 `Back` 顶栏。

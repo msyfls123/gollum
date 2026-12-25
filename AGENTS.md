@@ -5,6 +5,7 @@ Repository guidance for coding agents working on `gollum`.
 ## Project Overview
 
 - `gollum` is a Rust desktop application built with GPUI through the `gpui-kit` crate.
+- The repository is a Cargo workspace: the virtual workspace manifest lives at the root (`members = ["apps/desktop", "crates/gollum-core", "crates/gollum-storage", "crates/gollum-auth", "crates/gollum-location"]`) and the desktop application package (`name = "gollum"`) lives in `apps/desktop/`. Shared workspace settings (`[patch.crates-io]`, `[profile.dev]`) stay in the root `Cargo.toml`; `Cargo.lock` and `rust-toolchain.toml` stay at the repository root.
 - The crate uses Rust edition 2024 and follows the `nightly` toolchain declared in `rust-toolchain.toml`.
 - The application is a multi-account, authentication-gated desktop app: it stores multiple signed-in accounts under the gollum data directory, opens an account's `MainView` when there is exactly one active account, and otherwise shows a tabbed login hub (`Accounts` / `Sign in`).
 - Authentication talks to the production ebichu login service at `https://login.ebichu.cc` (not a local development server).
@@ -33,30 +34,44 @@ Do not commit machine-specific registry configuration into the repository. The w
 
 ### Running the app and tests
 
+Run from the workspace root. Prefer package-scoped commands for the desktop app:
+
 ```sh
-cargo run --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/crates.io-index/"'
-cargo test --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/crates.io-index/"'
+cargo check -p gollum --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/crates.io-index/"'
+cargo run -p gollum --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/crates.io-index/"'
+cargo test -p gollum --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/crates.io-index/"'
+cargo check --workspace --all-targets --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/crates.io-index/"'
 ```
 
-- The integration tests in `tests/auth_flow.rs` start a local `TcpListener` fake HTTP server on `127.0.0.1:0`. They need loopback socket binding permission. In a sandbox that blocks `bind`, run the tests outside the sandbox; a sandbox failure presents as `PermissionDenied` / `Operation not permitted`.
+- The integration tests in `apps/desktop/tests/auth_flow.rs` start a local `TcpListener` fake HTTP server on `127.0.0.1:0`. They need loopback socket binding permission. In a sandbox that blocks `bind`, run the tests outside the sandbox; a sandbox failure presents as `PermissionDenied` / `Operation not permitted`.
 - Tests must never call the real `https://login.ebichu.cc` service.
+
+### Agent Cargo coordination
+
+- Prefer `python scripts/cargo_agent.py <cargo-subcommand> ...` for Agent-initiated Cargo commands; it serializes commands launched through the wrapper across processes. In this environment append the `--config 'source.ustc.registry=...'` override as needed.
+- `scripts/check-package.sh <package>` is a thin wrapper around the agent Cargo lock for package-scoped checks.
+- `python scripts/prune_target.py` is a dry-run-safe cleanup for unreferenced `target/<profile>/build/<package>/<hash>` directories. It collects active units from `cargo check/build --workspace --all-targets` and `cargo test --workspace --no-run`, protects hardlinked outputs such as `target/debug/gollum`, and deletes only when `--delete` is passed. Use it instead of manual `rm` or `cargo clean`.
+- Workspace docs: `docs/workspace-migration.md`, `docs/crate-architecture.md`, `docs/zed-cargo.md`, `docs/validation-checklist.md`.
 
 ## Code Layout
 
-- `src/lib.rs` exposes the library modules grouped by responsibility, and re-exports the grouped modules at the crate root (`crate::auth`, `crate::controller`, etc.):
-  - `common` (`src/common/`) — shared helpers:
-    - `api` — shared HTTP client (`ApiClient`) that attaches the session cookie to matching requests and sets `Origin` for unsafe methods.
-    - `avatar` — deterministic default avatar helper (`avatar_for`) mirrored from `packages/ebichu-auth/src/avatar.ts` in the ebichu monorepo.
-    - `settings` — account-scoped persisted settings (`theme: light | dark | system`) in `<gollum data dir>/accounts/{id}/settings.json`, theme application via `gpui-kit`, and system appearance synchronization; also exposes legacy settings paths for migration.
-  - `business` (`src/business/`) — domain logic:
-    - `auth` (`src/business/auth/`) — authentication client, cookie parsing/persistence, `AuthUser` / `AuthError`, and the default gollum data directory.
-    - `accounts` — `Account` / `AccountStore`: per-account persistence under `<gollum data dir>/accounts/{id}/` (`account.json`, `cookies.json`, `settings.json`), login/register binding via `/api/me`, and legacy single-account migration.
-    - `location` (`src/business/location/`) — shared application `LocationService` (GPUI entity held by `AppController`), `LocationCache` persisted at `<gollum data dir>/location.json`, `LocationProvider` abstraction, `IpInfoProvider` (`https://ipinfo.io/json`, never carrying ebichu cookies), reserved `SystemLocationProvider` (currently `Unsupported`), coordinate validation, and manual location override.
-  - `app` (`src/app/`) — application lifecycle and platform shell:
+- Workspace root: virtual `Cargo.toml` (`members = ["apps/desktop", "crates/gollum-core", "crates/gollum-storage", "crates/gollum-auth", "crates/gollum-location"]`, root `[patch.crates-io]` and `[profile.dev]`), `Cargo.lock`, `rust-toolchain.toml`, `vendor/gpui-pre/`, `scripts/`, `.cargo/config.toml.example` (and local `.cargo/config.toml` for build jobs).
+- Desktop package `gollum` lives in `apps/desktop/` (`apps/desktop/src/`, `apps/desktop/tests/`).
+- Shared crates:
+  - `crates/gollum-core/` — GPUI-free identity helpers (`is_valid_account_id`, `normalize_email`) and deterministic avatar helpers (`avatar_for`).
+  - `crates/gollum-storage/` — data directory resolution (`default_app_data_dir`), settings persistence (`ThemePreference`, `account_settings_path`, legacy settings paths, load/save), and private file/directory helpers (`ensure_private_dir`, `write_private_file`).
+  - `crates/gollum-auth/` — GPUI-free `api` (`ApiClient`), `auth` (`AuthClient`, `SessionCookie`, `SessionCookieStore`, `AuthError`, `default_app_data_dir` re-export), and `accounts` (`Account`, `AccountStore`, legacy migration, account ID/email helpers).
+  - `crates/gollum-location/` — GPUI-free `LocationService` core, `LocationCache`, `LocationProvider` / `IpInfoProvider` / `SystemLocationProvider`, location models, and coordinate validation.
+- `apps/desktop/src/lib.rs` exposes desktop modules and re-exports shared crates at the crate root (`crate::accounts`, `crate::api`, `crate::auth`, `crate::avatar`, `crate::location`, `crate::settings`):
+  - `common` (`apps/desktop/src/common/`) — desktop UI helpers:
+    - `settings` — GPUI theme global state/application and system appearance synchronization; re-exports storage settings types and functions.
+  - `business` (`apps/desktop/src/business/`) — desktop service adapters:
+    - `location` — GPUI `Entity` wrapper around `gollum_location::LocationService` (background requests + pending state) and re-exports of location domain types.
+  - `app` (`apps/desktop/src/app/`) — application lifecycle and platform shell:
     - `controller` — `AppController` GPUI `Global`: active account snapshot, login/account window tracking, startup window policy, sign-out, window-close cleanup, and menu synchronization.
     - `menu` — platform-independent menu model (`MenuAction`, `MenuEntry`, `MenuBarModel`), GPUI menu conversion/actions, action registration and dispatch.
     - `tray` — Windows-only tray icon and menu integration (`tray-icon`), gated by `#[cfg(target_os = "windows")]`.
-  - `views` — full-screen GPUI views (`src/views/`):
+  - `views` — full-screen GPUI views (`apps/desktop/src/views/`):
     - `app` — per-window `AppView` bootstrap gate (`Auto` / `Login` / `Account` modes) that migrates legacy data, applies the account-count startup policy, and replaces the window root with `LoginView` or `MainView` via `show_login_view` / `show_main_view`.
     - `login` — `LoginView` login hub with `Accounts` / `Sign in` tabs; lists signed-in accounts, handles sign-in/registration, and prompts with an alert dialog when the entered e-mail is already signed in.
     - `main` — `MainView` shell backed by `gpui_kit::base::NavStack`, rooted at `CommonView`, pushing `SettingView`, and delegating `Log out` to `controller::sign_out_account`.
@@ -65,34 +80,34 @@ cargo test --config 'source.ustc.registry="sparse+https://mirrors.ustc.edu.cn/cr
     - `home` — `HomeView` placeholder page loaded by the default `Home` route.
     - `location` — `LocationView` operating on the shared `LocationService`: lazily loads a `gpui-maps` map (65% of window viewport height, min 320px) after the view switch completes (style compilation off the UI thread), centers it on the current location at a ~10km span showing Liberty administrative boundaries, auto-requests IP geolocation once when no cached location exists, and keeps IP/manual controls inside a `gpui-kit` `Accordion` (`.h_auto().flex_shrink_0()` so it fits its content inside a scrollable column). Clicking the map only places a pending anchor; the `Confirm`/`Cancel` bar outside the map commits it to `LocationService` or discards it. Zoom in/out and `Go to current location` `Button` controls float vertically centered on the map's right edge (recenter uses the service's current location, never the pending anchor; zoom is a 1.0-step `MapView::ease_to`, clamped 1.0–18.0). The map is created with `MapView::set_present_in_scene(true)` so it draws inside GPUI's scene: overlay controls paint above it and a pushed `SettingView` covers it instead of the native map layer floating over Settings.
     - `settings` — `SettingView` built with gpui-kit's `Settings` component per account directory: `General` (theme `RadioGroup`) and `About` (version and scrollable `Licenses` group); a `Back` bar sits above the component's sidebar.
-    - `mod` — exports views and event types from `src/views/mod.rs`.
-  - `elements` — reusable GPUI element components (`src/elements/`, including `default_avatar`). Place small, composable UI building blocks here when they are reused across views.
-- `src/main.rs` contains the application entry point: it configures `QuitMode::LastWindowClosed` so closing the last window exits the app, initializes settings/theme and the controller before opening the startup window. The root bootstrap view lives in `src/views/app.rs`.
+    - `mod` — exports views and event types from `apps/desktop/src/views/mod.rs`.
+  - `elements` — reusable GPUI element components (`apps/desktop/src/elements/`, including `default_avatar`). Place small, composable UI building blocks here when they are reused across views.
+- `apps/desktop/src/main.rs` contains the application entry point: it configures `QuitMode::LastWindowClosed` so closing the last window exits the app, initializes settings/theme and the controller before opening the startup window. The root bootstrap view lives in `apps/desktop/src/views/app.rs`.
 - `THIRD_PARTY_LICENSES.md` is the generated disclosure summary embedded by the `Licenses` settings group; regenerate it from Cargo metadata when dependencies change.
 - `docs/auth.md` is the authoritative authentication specification and design document (written in Chinese). Keep implementation consistent with it.
 - `docs/router.md` describes the root view switching, `MainView` `NavStack`, and `CommonView` `Router` architecture (written in Chinese). Keep implementation consistent with it.
 - `docs/setting.md` describes the settings view and theme preference design (written in Chinese); it is implemented.
-- `docs/location.md` describes the shared `LocationService`, IP/system location providers, `Location Cache`, and manual location design (written in Chinese); implemented in `src/business/location/` and `src/views/location.rs`.
+- `docs/location.md` describes the shared `LocationService`, IP/system location providers, `Location Cache`, and manual location design (written in Chinese); implemented in `crates/gollum-location/src/` and `apps/desktop/src/views/location.rs`.
 - `docs/multi-account.md` describes the multi-account design, storage layout, startup policy, login hub, menu/tray model, and legacy migration (written in Chinese); keep implementation consistent with it.
-- `tests/auth_flow.rs` contains end-to-end tests against a scripted fake HTTP server, including account store login and legacy migration flows.
-- `tests/location_flow.rs` contains fake HTTP server tests for the ipinfo provider (request path, headers, no cookies, parsing, HTTP error mapping).
+- `apps/desktop/tests/auth_flow.rs` contains end-to-end tests against a scripted fake HTTP server, including account store login and legacy migration flows.
+- `apps/desktop/tests/location_flow.rs` contains fake HTTP server tests for the ipinfo provider (request path, headers, no cookies, parsing, HTTP error mapping).
 
 ## Dependency and GPUI Conventions
 
 - `gpui` is aligned with `gpui-kit = "1.1.0"` (`gpui = "0.3.0"`). Prefer using APIs re-exported through `gpui_kit` rather than adding duplicate GPUI-family dependencies.
 - `gpui-maps = "0.9.2"` is used for the Location globe with `default-features = false, features = ["sprite_http_fetch"]` (no MBTiles/GeoParquet). It pins `gpui-pre = "=0.3.16"`; the local `vendor/gpui-pre` crate (`name = "gpui-pre"`, `lib name = "gpui"`, `pub use gpui::*;`) and `[patch.crates-io] gpui-pre = { path = "vendor/gpui-pre" }` keep it on the project's single `gpui 0.3.0`. Keep this patch when adding map code, and keep its tokio `Runtime` alive for as long as any `MapView` exists.
 - Component imports come from `gpui_kit::component` (for example `component::input::{Input, InputState}`, `component::button::{Button, ButtonVariants}`).
-- **Prefer existing `gpui-kit` components over hand-rolled UI**: before building a control from raw `div()`s, check `gpui_kit::component` for an existing component (for example `Button`, `Input`, `Radio`/`RadioGroup`, `Settings`/`SettingPage`/`SettingGroup`/`SettingItem`, `PopupMenu`/`PopupMenuItem`, `Label`, `Spinner`, `Avatar`, `GroupBox`, `Switch`, `Checkbox`). Use `gpui-kit` components and their built-in variants/states unless the library genuinely lacks the capability. If a custom element is unavoidable and reusable, put it in `src/elements/`.
+- **Prefer existing `gpui-kit` components over hand-rolled UI**: before building a control from raw `div()`s, check `gpui_kit::component` for an existing component (for example `Button`, `Input`, `Radio`/`RadioGroup`, `Settings`/`SettingPage`/`SettingGroup`/`SettingItem`, `PopupMenu`/`PopupMenuItem`, `Label`, `Spinner`, `Avatar`, `GroupBox`, `Switch`, `Checkbox`). Use `gpui-kit` components and their built-in variants/states unless the library genuinely lacks the capability. If a custom element is unavoidable and reusable, put it in `apps/desktop/src/elements/`.
 - **Directory conventions for UI code**:
-  - View components (screen-level or stateful GPUI views implementing `Render`) live in `src/views/` and are exported from `src/views/mod.rs`. For example `src/views/app.rs` and `src/views/login.rs`.
-  - Element components (smaller reusable UI pieces built with GPUI elements/`IntoElement`, not full-screen views) live in `src/elements/` and are exported from `src/elements/mod.rs`.
-  - Keep view files free of large reusable element implementations; extract reusable elements into `src/elements/` instead.
+  - View components (screen-level or stateful GPUI views implementing `Render`) live in `apps/desktop/src/views/` and are exported from `apps/desktop/src/views/mod.rs`. For example `apps/desktop/src/views/app.rs` and `apps/desktop/src/views/login.rs`.
+  - Element components (smaller reusable UI pieces built with GPUI elements/`IntoElement`, not full-screen views) live in `apps/desktop/src/elements/` and are exported from `apps/desktop/src/elements/mod.rs`.
+  - Keep view files free of large reusable element implementations; extract reusable elements into `apps/desktop/src/elements/` instead.
 - Application initialization follows this pattern:
   - `gpui_kit::application().with_assets(gpui_kit::assets::Assets)`
   - call `gpui_kit::init(cx)` before opening windows
   - open windows with `gpui_kit::open_window(...)`
 - The UI uses the gpui-kit theme tokens via `ActiveTheme` (`cx.theme()`), not hard-coded colors, for the login and app shell. Intentional exceptions are the deterministic avatar palette colors from `avatar_for`.
-- `gpui_kit::open_window` wraps the provided view in a Base `Root`; do not wrap it in another `Root` manually. When replacing the window root with `window.replace_root`, wrap the new view in `gpui_kit::base::Root::new(view, window, cx)` and use the shared helpers in `src/views/app.rs` (`show_login_view` / `show_main_view`).
+- `gpui_kit::open_window` wraps the provided view in a Base `Root`; do not wrap it in another `Root` manually. When replacing the window root with `window.replace_root`, wrap the new view in `gpui_kit::base::Root::new(view, window, cx)` and use the shared helpers in `apps/desktop/src/views/app.rs` (`show_login_view` / `show_main_view`).
 - The window uses `gpui_kit::assets::AllAssets` so the full Lucide icon catalog (for example `IconName::MapPin`) is available.
 - Use `Input` + `InputState` for text fields. Password fields set `.masked(true)` on `InputState` and an appropriate `InputContentType`.
 - Use `Button` from gpui-kit for actions. Some button style/state methods come from traits (`ButtonVariants`, `Disableable`), so import those traits when needed.
@@ -130,16 +145,16 @@ Production API contract (see `docs/auth.md` for full details):
 
 ### UI Flow
 
-- Startup and menu policy live in `src/app/controller.rs` and `src/app/menu.rs`: the menu model is built from the active account list plus login/account window presence and pushed to macOS menus (`cx.set_menus`) and the Windows tray (`tray::apply_menu`). Call `controller::sync_menus` after any account/window state change.
-- Root bootstrap in `src/views/app.rs` (`AppView`): per-window modes `Auto` (startup), `Login` (`New window` / login window), `Account` (account window).
+- Startup and menu policy live in `apps/desktop/src/app/controller.rs` and `apps/desktop/src/app/menu.rs`: the menu model is built from the active account list plus login/account window presence and pushed to macOS menus (`cx.set_menus`) and the Windows tray (`tray::apply_menu`). Call `controller::sync_menus` after any account/window state change.
+- Root bootstrap in `apps/desktop/src/views/app.rs` (`AppView`): per-window modes `Auto` (startup), `Login` (`New window` / login window), `Account` (account window).
   - `Auto` migrates legacy root files, counts active accounts, and opens the sole account's `MainView` when exactly one exists; otherwise (0 or >1) it replaces the root with the login hub.
   - `Login` opens the login hub directly; `Account(account)` validates the account via `/api/me` and falls back to the login hub with a mapped error.
 - Menu `New window` always opens the login window (focusing an existing login window if present) rather than choosing an account window. Menu entries below `New window` list only currently open windows; each submenu acts on that existing window (`Open` shows/focuses, `Close` closes, `Sign out` closes and signs out). Account submenus are labeled `Account: {email}`. `Toggle fullscreen` toggles native fullscreen on the active window.
 - Closing the last window quits the application (`QuitMode::LastWindowClosed`).
 - Root switching uses `Window::replace_root` with `gpui_kit::base::Root::new(...)` so the Base `Root` is preserved; only `LoginView` and `MainView` are application roots.
 - `LoginView` is the login hub: `Accounts` tab lists signed-in accounts (accounts whose window is already open show an `Active` badge and clicking them focuses that existing window), `Sign in` tab supports sign-in and registration. If a submitted email matches an active account, it shows an alert dialog suggesting to open that account rather than signing in again. Inputs/buttons are disabled while submitting and errors are mapped to English text.
-- `MainView` (`src/views/main.rs`) is a per-account `gpui_kit::base::NavStack` whose root page is `CommonView`; `SettingView` is pushed onto the stack and popped with its `Back` button and receives that account's directory for settings.
-- `CommonView` (`src/views/common.rs`) shows a `Sidebar` on the left and a `Router<CommonRoute>` + `AnyView` content area on the right. Sidebar items switch routes (default `Home` → `HomeView`, `Location` → `LocationView`); `Settings` emits `CommonViewEvent::OpenSettings` for `MainView` to push `SettingView`; `Log out` emits `CommonViewEvent::Logout`.
+- `MainView` (`apps/desktop/src/views/main.rs`) is a per-account `gpui_kit::base::NavStack` whose root page is `CommonView`; `SettingView` is pushed onto the stack and popped with its `Back` button and receives that account's directory for settings.
+- `CommonView` (`apps/desktop/src/views/common.rs`) shows a `Sidebar` on the left and a `Router<CommonRoute>` + `AnyView` content area on the right. Sidebar items switch routes (default `Home` → `HomeView`, `Location` → `LocationView`); `Settings` emits `CommonViewEvent::OpenSettings` for `MainView` to push `SettingView`; `Log out` emits `CommonViewEvent::Logout`.
 - `LocationService` is created once in `controller::init` and stored in `AppController`; `controller::location_service(cx)` returns the shared `Entity<LocationService>`. All windows observe the same cache and manual override; ipinfo requests run in `cx.background_spawn` and never send ebichu session cookies.
 - The `CommonView` header shows the signed-in user's circular initial avatar on the right.
 - Clicking the avatar opens a `PopupMenu` showing the user's e-mail and a `Log out` item.
@@ -152,8 +167,8 @@ Production API contract (see `docs/auth.md` for full details):
 
 ## Release / CI Notes
 
-- `.github/workflows/verify.yml` runs `cargo check --all-targets --locked` and `cargo test --locked` on `macos-latest` and `windows-latest` for pushes to `main`, pull requests, and `workflow_dispatch`.
-- `.github/workflows/release.yml` builds release binaries for:
+- `.github/workflows/verify.yml` runs `cargo check --workspace --all-targets --locked` and `cargo test --workspace --locked` on `macos-latest` and `windows-latest` for pushes to `main`, pull requests, and `workflow_dispatch`.
+- `.github/workflows/release.yml` builds release binaries with `cargo build --release --locked -p gollum --target <target>` for:
   - `aarch64-apple-darwin`
   - `x86_64-apple-darwin`
   - `x86_64-pc-windows-msvc`
@@ -163,9 +178,24 @@ Production API contract (see `docs/auth.md` for full details):
 ## Engineering Conventions
 
 - Keep changes minimal and focused; preserve existing behavior unless the task requires changing it.
-- Follow existing module patterns and naming in `src/business/auth/` and `src/common/api.rs`; group new modules under `common`, `business`, or `app` rather than adding top-level module files or one-folder-per-module wrappers.
-- Put GPUI views in `src/views/` and reusable GPUI elements in `src/elements/`; prefer existing `gpui-kit` components over custom implementations.
+- Follow existing module patterns and naming in `crates/gollum-auth/src/` and `crates/gollum-storage/src/`; desktop-only UI/adapters belong under `apps/desktop/src/` (`common`, `business`, `app`, `views`, `elements`), and shared GPUI-free domain logic belongs under `crates/`.
+- Put GPUI views in `apps/desktop/src/views/` and reusable GPUI elements in `apps/desktop/src/elements/`; prefer existing `gpui-kit` components over custom implementations.
 - All user-visible text must be English: UI labels, buttons, placeholders, menu items, validation messages, error messages, and window titles. `docs/auth.md`, `docs/router.md`, `docs/setting.md`, and `docs/multi-account.md` are Chinese; `AGENTS.md` is English.
 - Add or update tests when changing authentication behavior, cookie handling, or validations.
 - Keep `Cargo.lock` updated when dependencies change; CI builds with `--locked`.
 - Do not commit secrets, tokens, signing certificates, or personal cargo configuration.
+
+## Cargo / Agent Build Coordination
+
+- Do not run `cargo check` after every individual file edit.
+- Batch related edits into a logical implementation unit before compiling.
+- Prefer `python scripts/cargo_agent.py <cargo-subcommand> ...` for Agent-initiated Cargo commands. This serializes Agent Cargo commands that use this wrapper.
+- Do not launch multiple Cargo build/check/test commands concurrently.
+- Prefer package-scoped validation (`cargo check -p <package>`) when the changed code is isolated.
+- Run `cargo check --workspace` at integration milestones and before merging.
+- Use `cargo test -p <package>` for the affected package; run workspace tests at milestones.
+- Do not run `cargo clean` unless explicitly requested or there is concrete evidence of corrupted artifacts.
+- Do not change `Cargo.lock`, dependency versions, features, target settings, or profile settings merely to silence a build error.
+- Before expensive builds, inspect whether another build is already running.
+- Keep the existing `gpui` / `gpui-kit` version alignment and the root `[patch.crates-io] gpui-pre = { path = "vendor/gpui-pre" }` entry.
+- Keep the Tokio runtime alive for at least as long as any `gpui-maps` `MapView` exists.

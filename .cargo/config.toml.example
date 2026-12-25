@@ -1,0 +1,3 @@
+# Tune for your workstation. Start with 4, then measure.
+[build]
+jobs = 4

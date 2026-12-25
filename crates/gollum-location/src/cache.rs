@@ -2,6 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use gollum_storage::{ensure_private_dir, write_private_file};
 use serde::{Deserialize, Serialize};
 
 use super::model::{Location, LocationSnapshot};
@@ -99,8 +100,7 @@ impl LocationCache {
                 "location cache path has no parent directory",
             )
         })?;
-        fs::create_dir_all(parent)?;
-        set_mode(parent, 0o700)?;
+        ensure_private_dir(parent)?;
 
         let persisted = PersistedLocationCache {
             version: LOCATION_CACHE_VERSION,
@@ -109,15 +109,7 @@ impl LocationCache {
         };
         let json = serde_json::to_vec_pretty(&persisted)
             .map_err(|error| io::Error::new(io::ErrorKind::Other, error))?;
-        let tmp_path = path.with_extension("json.tmp");
-        fs::write(&tmp_path, json)?;
-        set_mode(&tmp_path, 0o600)?;
-
-        if path.exists() {
-            fs::remove_file(path)?;
-        }
-        fs::rename(&tmp_path, path)?;
-        set_mode(path, 0o600)?;
+        write_private_file(path, &json)?;
         Ok(())
     }
 }
@@ -132,21 +124,10 @@ struct PersistedLocationCache {
     auto: Option<Location>,
 }
 
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-}
-
-#[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> io::Result<()> {
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::business::location::model::LocationSource;
+    use crate::model::LocationSource;
 
     fn location(latitude: f64, longitude: f64) -> Location {
         Location {

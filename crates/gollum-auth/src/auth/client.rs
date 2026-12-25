@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::ApiClient;
 use crate::auth::cookie::{SESSION_COOKIE_NAME, SessionCookie};
+use crate::auth::default_app_data_dir;
 use crate::auth::error::AuthError;
-use crate::auth::store::{SessionCookieStore, default_app_data_dir, now_unix_secs};
+use crate::auth::store::{SessionCookieStore, now_unix_secs};
 use crate::auth::DEFAULT_BASE_URL;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

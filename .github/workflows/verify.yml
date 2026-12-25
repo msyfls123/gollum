@@ -34,8 +34,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Check all targets
-        run: cargo check --all-targets --locked
+      - name: Check workspace
+        run: cargo check --workspace --all-targets --locked
 
       - name: Run tests
-        run: cargo test --locked
+        run: cargo test --workspace --locked

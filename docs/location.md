@@ -1,6 +1,6 @@
 # 定位模块设计（Location）
 
-> 状态：已实现。本文档定义应用内共享的 `LocationService`、当前基于公网 IP 的定位实现、预留的系统定位接口、`Location Cache` 与用户手动设置 location 的数据模型和交互。实现位于 `src/business/location/` 与 `src/views/location.rs`；原占位页面已重命名为 `HomeView`。
+> 状态：已实现。本文档定义应用内共享的 `LocationService`、当前基于公网 IP 的定位实现、预留的系统定位接口、`Location Cache` 与用户手动设置 location 的数据模型和交互。领域逻辑位于 `crates/gollum-location/src/`，GPUI Entity 适配位于 `apps/desktop/src/business/location.rs` 与 `apps/desktop/src/views/location.rs`；原占位页面已重命名为 `HomeView`。
 
 ## 1. 目标与范围
 
@@ -17,10 +17,10 @@
 
 ## 2. 模块划分
 
-定位领域逻辑放在 `src/business/location/`，UI 放在 `src/views/location.rs`：
+定位领域逻辑放在 `crates/gollum-location/src/`（GPUI-free），GPUI `Entity` 适配在 `apps/desktop/src/business/location.rs`，UI 放在 `apps/desktop/src/views/location.rs`：
 
 ```text
-src/business/location/
+crates/gollum-location/src/
 ├── mod.rs          # 对外导出 LocationService / Location / LocationError 等
 ├── model.rs        # Location、LocationSource、手动输入与校验、错误类型
 ├── service.rs      # 应用共享的 LocationService：请求编排、手动覆盖、状态通知
@@ -30,7 +30,7 @@ src/business/location/
 └── system.rs       # 预留系统 provider 接口与占位实现（当前返回 Unsupported）
 ```
 
-- `LocationService` 由 `src/app/controller.rs` 在 `controller::init(cx)` 中通过 `cx.new(...)` 创建一次（GPUI `Entity<LocationService>`），存入 `AppController`；通过 `controller::location_service(cx)` 获取共享句柄。
+- `LocationService` 由 `apps/desktop/src/app/controller.rs` 在 `controller::init(cx)` 中通过 `cx.new(...)` 创建一次（GPUI `Entity<LocationService>`），存入 `AppController`；通过 `controller::location_service(cx)` 获取共享句柄。
 - 视图不自行创建 `LocationService`，也不维护独立的 location 状态缓存；`LocationView` 观察该 entity 并只负责触发操作和渲染服务快照，任意窗口的缓存变化都会触发观察者刷新。
 - `LocationService` 内部包装线程安全的 `LocationCore`（`Arc<Mutex<LocationCache>>` + provider + 请求互斥锁）：请求在 `cx.background_spawn` 后台任务中执行并写入缓存，任务完成后回到 UI 线程更新 `pending` 并通过 `cx.notify()` 通知观察者。
 - 网络请求必须离开 UI 线程执行（与认证模块一致，使用 `cx.background_spawn` / 后台线程），结果回到 UI 线程后刷新视图。
@@ -142,7 +142,7 @@ pub struct LocationRequest {
 
 ### 4.3 预留：系统定位接口
 
-预留在 `src/business/location/system.rs` 中定义，不改变上层 `LocationService` API：
+预留在 `crates/gollum-location/src/system.rs` 中定义，不改变上层 `LocationService` API：
 
 - 目标平台实现：
   - **macOS**：使用 `CLLocationManager`（CoreLocation）。需要应用 Info.plist 中的位置权限描述（如 `NSLocationWhenInUseUsageDescription`），首次请求触发系统授权；CoreLocation delegate 回调需要桥接到 Rust provider 的结果通道。
@@ -267,7 +267,7 @@ sequenceDiagram
 
 ## 8. UI 设计（LocationView）
 
-- 位置：`src/views/location.rs`，由 `CommonView` 的 `Location` 路由加载；视图本身不依赖窗口类型，未来如果以独立窗口承载也复用同一个 `LocationService`。
+- 位置：`apps/desktop/src/views/location.rs`，由 `CommonView` 的 `Location` 路由加载；视图本身不依赖窗口类型，未来如果以独立窗口承载也复用同一个 `LocationService`。
 - 页面结构（外层为固定高度滚动容器，内部 `v_flex` 保持自然高度，展开 Accordion 时向下撑开并可垂直滚动）：
   1. 顶部标题 `Location` 与提示文案（点击地图放置位置锚点并确认保存）。
   2. 首屏 **地图**（`gpui-maps` `MapView`，高度为窗口 viewport 高度的 `65%`，最小 `320px`）；加载完成前展示 `Spinner` 与 `Loading map...` 占位。地图右侧悬浮 `Go to current location`、`Zoom in`、`Zoom out` 按钮（`gpui-kit` `Button` + `IconName::LocateFixed` / `ZoomIn` / `ZoomOut`）。
@@ -332,7 +332,7 @@ sequenceDiagram
 
 ### 阶段 1：服务与 IP 定位
 
-- [x] `src/business/location/` 提供 `LocationService`、`LocationCache`、`LocationProvider` 与 `IpInfoProvider`。
+- [x] `crates/gollum-location/src/` 提供 `LocationService`、`LocationCache`、`LocationProvider` 与 `IpInfoProvider`。
 - [x] `AppController` 在 `controller::init` 中创建唯一共享 `LocationService`，并提供获取入口。
 - [x] `LocationView` 可读取共享快照、触发 `request_location`、展示加载/错误/结果。
 - [x] 请求成功写入 `Location Cache` 并持久化到 `<gollum data dir>/location.json`。

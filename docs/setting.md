@@ -1,17 +1,17 @@
 # 设置页面设计（Settings）
 
-> 状态：已实现。本文档约定 settings view 的结构、组件选择和交互，实现位于 `src/views/settings.rs` 与 `src/common/settings.rs`。多账号下设置为账号级数据，布局见 `docs/multi-account.md`。
+> 状态：已实现。本文档约定 settings view 的结构、组件选择和交互，实现位于 `apps/desktop/src/views/settings.rs`、`apps/desktop/src/common/settings.rs` 与 `crates/gollum-storage/src/settings.rs`。多账号下设置为账号级数据，布局见 `docs/multi-account.md`。
 
 ## 1. 目标
 
 - 新增一个 settings view，主体内容使用 `gpui-kit` 的 `setting` 组件（`Settings` / `SettingPage` / `SettingGroup` / `SettingItem`）。
 - 顶层提供两个入口/页面：**General** 和 **About**。
 - 所有用户可见文本必须是英文（`Settings`、`General`、`About`、`Theme`、`Light`、`Dark`、`System` 等）。
-- 尽量复用 `gpui-kit` 已有组件；只有 `gpui-kit` 没有的能力才自定义 element，并放到 `src/elements/`。
+- 尽量复用 `gpui-kit` 已有组件；只有 `gpui-kit` 没有的能力才自定义 element，并放到 `apps/desktop/src/elements/`。
 
 ## 2. 入口与导航
 
-- 视图文件：`src/views/settings.rs`（`SettingView`），在 `src/views/mod.rs` 中导出。
+- 视图文件：`apps/desktop/src/views/settings.rs`（`SettingView`），在 `apps/desktop/src/views/mod.rs` 中导出。
 - `SettingView` 以当前账号目录 `accounts/{id}/` 构造，读写该账号自己的 `settings.json`。
 - 入口：已登录后进入 `MainView`（`NavStack`），由 `CommonView` 侧边栏的 `Settings` 项触发，将 `SettingView` push 到 `NavStack`。
 - `SettingView` 顶部为自定义顶栏：`Back` 按钮放在 `Settings` 组件自带 sidebar 的正上方（固定为与 sidebar 相同宽度的左侧区域），点击触发 `NavStack.pop` 返回 `CommonView`。路由结构详见 `docs/router.md`。
@@ -108,8 +108,8 @@ Settings::new("settings")
 ## 6. 组件与目录约定
 
 - settings 页面主体必须优先使用 `gpui-kit` 的 `setting` 组件；主题切换使用 `radio` 组件。
-- View 放在 `src/views/`，例如 `src/views/settings.rs`。
-- 如果许可证列表、版本行等需要自定义可复用 UI，放在 `src/elements/`。
+- View 放在 `apps/desktop/src/views/`，例如 `apps/desktop/src/views/settings.rs`。
+- 如果许可证列表、版本行等需要自定义可复用 UI，放在 `apps/desktop/src/elements/`。
 - 使用主题 token（`ActiveTheme` / `cx.theme()`），不要硬编码颜色。
 - 所有用户可见文本使用英文。
 
@@ -122,4 +122,4 @@ Settings::new("settings")
 - [x] 每个账号的主题偏好独立持久化到 `accounts/{id}/settings.json`，在打开该账号窗口时恢复，非法/缺失时回退到 `System`。
 - [x] `About` 页面展示版本信息，并包含 `Licenses` 分组展示开源软件版权与许可证信息。
 - [x] 所有用户可见文案均为英文。
-- [x] 补充对应单元测试（`src/common/settings.rs`：偏好索引、读写、异常回退、权限）。
+- [x] 补充对应单元测试（`crates/gollum-storage/src/settings.rs`：偏好索引、读写、异常回退、权限）。

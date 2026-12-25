@@ -153,13 +153,13 @@ dirs = "6"      # 获取用户数据目录
 建议新增：
 
 ```text
-src/business/auth/
+crates/gollum-auth/src/auth/
   mod.rs        # 对外导出 AuthClient / AuthUser / AuthError
   client.rs     # HTTP 调用：login / register / logout / me
   cookie.rs     # session cookie 解析与匹配
   error.rs      # 错误类型与映射
   store.rs      # cookie 文件读写（用户数据目录）
-src/common/api.rs # 统一的项目请求客户端（所有请求复用同一 cookie jar）
+crates/gollum-auth/src/api.rs # 统一的项目请求客户端（所有请求复用同一 cookie jar）
 ```
 
 核心约束：**整个项目共享同一个 `reqwest::Client`（或其 cookie jar）**，禁止在业务代码里反复 `reqwest::Client::new()`，否则 cookie 不会带上。
@@ -321,7 +321,7 @@ pub fn app_data_dir() -> std::path::PathBuf {
 
 ### 4.5 所有项目请求携带 cookie
 
-- 业务代码统一通过 `src/common/api.rs` 的客户端发请求；该客户端与 `AuthClient` 共享同一个 `reqwest::Client` 或 `Arc<Jar>`。
+- 业务代码统一通过 `crates/gollum-auth/src/api.rs` 的客户端发请求；该客户端与 `AuthClient` 共享同一个 `reqwest::Client` 或 `Arc<Jar>`。
 - 若某个第三方库必须独立发请求，提供辅助方法：
   ```rust
   fn cookie_header_for(jar: &Jar, url: &Url) -> Option<HeaderValue>

@@ -8,7 +8,9 @@ use reqwest::Url;
 use crate::auth::{
     AuthClient, AuthError, AuthUser, DEFAULT_BASE_URL, SessionCookie, SessionCookieStore,
 };
-use crate::settings;
+use gollum_storage::{account_settings_path, ensure_private_dir, legacy_settings_path_in, write_private_file};
+
+pub use gollum_core::identity::{is_valid_account_id, normalize_email};
 
 const ACCOUNTS_DIR_NAME: &str = "accounts";
 const ACCOUNT_FILE_NAME: &str = "account.json";
@@ -30,7 +32,7 @@ impl Account {
     }
 
     pub fn settings_path(&self) -> PathBuf {
-        settings::account_settings_path(&self.dir)
+        account_settings_path(&self.dir)
     }
 }
 
@@ -85,10 +87,8 @@ impl AccountStore {
             .account_dir(id)
             .ok_or_else(|| AuthError::Protocol("invalid account id".into()))?;
         let accounts_dir = self.accounts_dir();
-        fs::create_dir_all(&accounts_dir)?;
-        set_mode(&accounts_dir, 0o700)?;
-        fs::create_dir_all(&dir)?;
-        set_mode(&dir, 0o700)?;
+        ensure_private_dir(&accounts_dir)?;
+        ensure_private_dir(&dir)?;
         Ok(dir)
     }
 
@@ -281,17 +281,11 @@ impl AccountStore {
     ) -> Result<Account, AuthError> {
         let account = self.save_account_session(user, cookie)?;
 
-        let account_settings = settings::account_settings_path(&account.dir);
-        let legacy_settings = settings::legacy_settings_path_in(&self.data_dir);
+        let account_settings = account_settings_path(&account.dir);
+        let legacy_settings = legacy_settings_path_in(&self.data_dir);
         if !account_settings.exists() && legacy_settings.exists() {
             let bytes = fs::read(&legacy_settings)?;
-            let parent = account_settings.parent().ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidInput, "account settings has no parent")
-            })?;
-            fs::create_dir_all(parent)?;
-            set_mode(parent, 0o700)?;
-            fs::write(&account_settings, bytes)?;
-            set_mode(&account_settings, 0o600)?;
+            write_private_file(&account_settings, &bytes)?;
         }
 
         // Only remove legacy state after the account directory is complete.
@@ -307,18 +301,6 @@ impl AccountStore {
 
 pub fn default_base_url() -> Result<Url, AuthError> {
     Url::parse(DEFAULT_BASE_URL).map_err(|error| AuthError::InvalidUrl(error.to_string()))
-}
-
-pub fn is_valid_account_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_')
-}
-
-pub fn normalize_email(email: &str) -> String {
-    email.trim().to_lowercase()
 }
 
 pub fn find_account_by_email<'a>(accounts: &'a [Account], email: &str) -> Option<&'a Account> {
@@ -353,15 +335,7 @@ fn read_account_metadata(dir: &Path) -> Result<Option<AuthUser>, AuthError> {
 fn write_account_metadata(dir: &Path, user: &AuthUser) -> Result<(), AuthError> {
     let path = dir.join(ACCOUNT_FILE_NAME);
     let json = serde_json::to_vec_pretty(user)?;
-    let tmp_path = path.with_extension("json.tmp");
-    fs::write(&tmp_path, json)?;
-    set_mode(&tmp_path, 0o600)?;
-
-    if path.exists() {
-        fs::remove_file(&path)?;
-    }
-    fs::rename(&tmp_path, &path)?;
-    set_mode(&path, 0o600)?;
+    write_private_file(&path, &json)?;
     Ok(())
 }
 
@@ -370,17 +344,6 @@ fn now_nanos() -> u128 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0)
-}
-
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-}
-
-#[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]
@@ -473,7 +436,7 @@ mod tests {
         let dir = store.ensure_account_dir("c").unwrap();
         write_account_metadata(&dir, &signed_out).unwrap();
         fs::write(
-            settings::account_settings_path(&dir),
+            account_settings_path(&dir),
             br#"{"theme":"dark"}"#,
         )
         .unwrap();

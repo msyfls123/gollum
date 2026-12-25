@@ -41,7 +41,7 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build --release --locked -p gollum --target ${{ matrix.target }}
 
       - name: Package (macOS)
         if: runner.os == 'macOS'

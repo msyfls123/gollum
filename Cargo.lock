@@ -2564,18 +2564,58 @@ dependencies = [
 name = "gollum"
 version = "0.1.0"
 dependencies = [
- "dirs 6.0.0",
+ "gollum-auth",
+ "gollum-core",
+ "gollum-location",
+ "gollum-storage",
  "gpui",
  "gpui-kit",
  "gpui-maps",
  "gpui_platform",
  "reqwest 0.12.28",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tray-icon",
+]
+
+[[package]]
+name = "gollum-auth"
+version = "0.1.0"
+dependencies = [
+ "gollum-core",
+ "gollum-storage",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.23",
- "tokio",
- "tray-icon",
+]
+
+[[package]]
+name = "gollum-core"
+version = "0.1.0"
+
+[[package]]
+name = "gollum-location"
+version = "0.1.0"
+dependencies = [
+ "gollum-storage",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.23",
+]
+
+[[package]]
+name = "gollum-storage"
+version = "0.1.0"
+dependencies = [
+ "dirs 6.0.0",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

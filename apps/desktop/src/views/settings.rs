@@ -22,7 +22,7 @@ use crate::settings::{
 
 const SETTINGS_SIDEBAR_WIDTH: f32 = 250.0;
 const BACK_BAR_HEIGHT: f32 = 48.0;
-const THIRD_PARTY_LICENSES: &str = include_str!("../../THIRD_PARTY_LICENSES.md");
+const THIRD_PARTY_LICENSES: &str = include_str!("../../../../THIRD_PARTY_LICENSES.md");
 
 /// Emitted by [`SettingView`] when the user navigates back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

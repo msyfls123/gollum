@@ -7,5 +7,7 @@ pub mod views;
 pub use app::{controller, menu};
 #[cfg(target_os = "windows")]
 pub use app::tray;
-pub use business::{accounts, auth, location};
-pub use common::{api, avatar, settings};
+pub use business::location;
+pub use common::settings;
+pub use gollum_auth::{accounts, api, auth};
+pub use gollum_core::avatar;
