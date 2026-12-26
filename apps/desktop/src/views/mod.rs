@@ -1,6 +1,7 @@
 //! Full-screen GPUI views displayed by the application.
 
 mod app;
+mod call;
 mod common;
 mod home;
 mod location;
@@ -10,6 +11,7 @@ mod router;
 mod settings;
 
 pub use app::AppView;
+pub use call::CallView;
 pub use common::{CommonRoute, CommonView, CommonViewEvent};
 pub use home::HomeView;
 pub use location::LocationView;

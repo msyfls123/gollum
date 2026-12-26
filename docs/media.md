@@ -1,6 +1,6 @@
 # 媒体与视频通话设计（Media / CallRoom）
 
-> 状态：M0 已实现（`gollum-room-protocol` 与 `gollum-call` 的 CallRoom HTTP/WS + `RoomSession` 信令，含假 HTTP/WS 集成测试），其余里程碑仍为规划中。本文档规划 gollum 与 Web 端 CallRoom 对齐的视频通话能力、媒体管线、信令接入、GPUI 集成和分阶段验收方案。`gollum-media` 尚未创建；后续实现时按本方案逐步落地，并同步更新 `docs/crate-architecture.md` 与 `AGENTS.md`。
+> 状态：M0 与 M1 已实现。M0 包含 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom HTTP/WS + `RoomSession` 信令（含假 HTTP/WS 集成测试）；M1 包含 `gollum-media` 的帧类型、preview 管线、Nokhwa 摄像头采集与桌面端 `CallView` 本地预览。M2 及之后的里程碑仍为规划中；后续实现时按本方案逐步落地，并同步更新 `docs/crate-architecture.md` 与 `AGENTS.md`。
 
 ## 1. 目标与范围
 
@@ -212,10 +212,12 @@ crates/
 
 `apps/desktop/src/` 规划新增：
 
-- `business/media.rs`：GPUI `Entity` 包装 `gollum-media` 采集/预览/设备租约
+- `business/media.rs`：GPUI `Entity` 包装 `gollum-media` 采集/预览/设备租约（M1 已实现）
 - `business/call.rs`：GPUI `Entity` 包装 `gollum-call::RoomSession`
-- `views/call.rs`（或 `views/call/`）：房间列表、创建/加入、通话中页面
+- `views/call.rs`（或 `views/call/`）：房间列表、创建/加入、通话中页面（M1 已落地本地摄像头预览）
 - `elements/`：`video_tile`、`volume_meter`、`participant_list` 等可复用元素
+
+M1 实际布局：`crates/gollum-media/src/core/mod.rs`（帧/格式/时间戳/校验）、`crates/gollum-media/src/pipeline.rs`（preview latest-frame + 有界 encoder queue）、`crates/gollum-media/src/capture/mod.rs`（采集会话/线程/事件/统计）与 `capture/nokhwa.rs`（`native-camera` feature 下的 Nokhwa 适配与 BGRA32 转换）。
 
 ### 4.2 依赖方向
 
@@ -662,6 +664,8 @@ RoomViewState {
 - 自动化测试使用假 HTTP/WS 服务器，不访问真实生产服务。
 
 ### Phase M1 — 摄像头采集与本地 GPUI 预览（对应 starter M1）
+
+> 实现状态：已完成。`gollum-media` 提供 `core` / `pipeline` / `capture`，桌面端通过共享 `MediaService` 与 `Calls` 路由的 `CallView` 展示本地预览；`native-camera` feature 负责 Nokhwa 采集，macOS 在 `Info.plist` 中嵌入相机/麦克风用途说明。
 
 - 建立 `gollum-media` 基础 crate：`VideoFrame`、格式/时间戳/校验、Pipeline fan-out；
 - 接入 Nokhwa（feature `native-camera`）并实现采集线程、格式/权限/释放；

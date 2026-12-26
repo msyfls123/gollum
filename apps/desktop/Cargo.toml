@@ -7,11 +7,13 @@ edition = "2024"
 gollum-auth = { path = "../../crates/gollum-auth" }
 gollum-core = { path = "../../crates/gollum-core" }
 gollum-location = { path = "../../crates/gollum-location" }
+gollum-media = { path = "../../crates/gollum-media", features = ["native-camera"] }
 gollum-storage = { path = "../../crates/gollum-storage" }
 gpui = "0.3.0"
 gpui-kit = "1.1.0"
 gpui-maps = { version = "0.9.2", default-features = false, features = ["sprite_http_fetch"] }
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+image = { version = "0.25", default-features = false }
 reqwest = "0.12"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread"] }

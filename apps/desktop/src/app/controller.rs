@@ -11,6 +11,7 @@ use crate::accounts::{
 };
 use crate::auth::{AuthError, default_app_data_dir};
 use crate::location::{LocationService, location_cache_path};
+use crate::media::MediaService;
 use crate::menu::{self, MenuAction, MenuBarModel};
 use crate::settings;
 use crate::views::{AppView, auth_error_message};
@@ -28,6 +29,7 @@ pub struct AppController {
     pending_login: bool,
     pending_accounts: HashSet<String>,
     location_service: Entity<LocationService>,
+    media_service: Entity<MediaService>,
 }
 
 impl Global for AppController {}
@@ -63,6 +65,10 @@ impl AppController {
     pub fn location_service(&self) -> Entity<LocationService> {
         self.location_service.clone()
     }
+
+    pub fn media_service(&self) -> Entity<MediaService> {
+        self.media_service.clone()
+    }
 }
 
 /// Initializes controller state, global menu actions, window tracking, and the
@@ -81,6 +87,7 @@ pub fn init(cx: &mut App) {
         ),
     };
     let location_service = cx.new(|cx| LocationService::new(location_cache, cx));
+    let media_service = cx.new(|_| MediaService::new());
 
     cx.set_global(AppController {
         store,
@@ -91,6 +98,7 @@ pub fn init(cx: &mut App) {
         pending_login: false,
         pending_accounts: HashSet::new(),
         location_service,
+        media_service,
     });
 
     menu::register_actions(cx);
@@ -147,6 +155,12 @@ pub fn account_window_handle(cx: &App, account_id: &str) -> Option<AnyWindowHand
 pub fn location_service(cx: &App) -> Option<Entity<LocationService>> {
     cx.try_global::<AppController>()
         .map(AppController::location_service)
+}
+
+/// Returns the application-wide shared `MediaService` entity.
+pub fn media_service(cx: &App) -> Option<Entity<MediaService>> {
+    cx.try_global::<AppController>()
+        .map(AppController::media_service)
 }
 
 pub fn set_accounts(cx: &mut App, accounts: Vec<Account>) {

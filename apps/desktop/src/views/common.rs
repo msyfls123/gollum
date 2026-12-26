@@ -14,6 +14,7 @@ use gpui_kit::component::{
 
 use crate::auth::AuthUser;
 use crate::elements::default_avatar;
+use crate::views::call::CallView;
 use crate::views::home::HomeView;
 use crate::views::location::LocationView;
 use crate::views::router::{Route, Router};
@@ -32,10 +33,11 @@ impl EventEmitter<CommonViewEvent> for CommonView {}
 pub enum CommonRoute {
     Home,
     Location,
+    Calls,
 }
 
 impl CommonRoute {
-    pub const ALL: &'static [Self] = &[Self::Home, Self::Location];
+    pub const ALL: &'static [Self] = &[Self::Home, Self::Location, Self::Calls];
 }
 
 impl Route for CommonRoute {
@@ -43,6 +45,7 @@ impl Route for CommonRoute {
         match self {
             Self::Home => "home",
             Self::Location => "location",
+            Self::Calls => "calls",
         }
     }
 
@@ -50,6 +53,7 @@ impl Route for CommonRoute {
         match self {
             Self::Home => "Home",
             Self::Location => "Location",
+            Self::Calls => "Calls",
         }
     }
 
@@ -57,6 +61,7 @@ impl Route for CommonRoute {
         match self {
             Self::Home => IconName::House,
             Self::Location => IconName::MapPin,
+            Self::Calls => IconName::Video,
         }
     }
 
@@ -64,6 +69,7 @@ impl Route for CommonRoute {
         match self {
             Self::Home => cx.new(|_| HomeView::new()).into(),
             Self::Location => cx.new(|cx| LocationView::new(window, cx)).into(),
+            Self::Calls => cx.new(|cx| CallView::new(window, cx)).into(),
         }
     }
 }
@@ -251,12 +257,18 @@ mod tests {
 
     #[test]
     fn common_route_metadata_is_stable() {
-        assert_eq!(CommonRoute::ALL, &[CommonRoute::Home, CommonRoute::Location]);
+        assert_eq!(
+            CommonRoute::ALL,
+            &[CommonRoute::Home, CommonRoute::Location, CommonRoute::Calls]
+        );
         assert_eq!(CommonRoute::Home.id(), "home");
         assert_eq!(CommonRoute::Home.title(), "Home");
         assert_eq!(CommonRoute::Home.icon(), IconName::House);
         assert_eq!(CommonRoute::Location.id(), "location");
         assert_eq!(CommonRoute::Location.title(), "Location");
         assert_eq!(CommonRoute::Location.icon(), IconName::MapPin);
+        assert_eq!(CommonRoute::Calls.id(), "calls");
+        assert_eq!(CommonRoute::Calls.title(), "Calls");
+        assert_eq!(CommonRoute::Calls.icon(), IconName::Video);
     }
 }

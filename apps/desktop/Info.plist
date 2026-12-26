@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Do not add CFBundleIdentifier here: without it, NSBundle.mainBundle().bundleIdentifier()
+       stays nil for bare binaries (cargo run / release zip), which makes GPUI skip
+       UNUserNotificationCenter initialization. Adding it aborts startup outside a .app bundle. -->
+<dict>
+  <key>CFBundleName</key>
+  <string>gollum</string>
+  <key>NSCameraUsageDescription</key>
+  <string>gollum uses your camera for local preview and video calls.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>gollum uses your microphone for voice calls.</string>
+</dict>
+</plist>

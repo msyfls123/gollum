@@ -1,0 +1,17 @@
+[package]
+name = "gollum-media"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+native-camera = ["dep:nokhwa", "dep:image"]
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"], optional = true }
+nokhwa = { version = "0.10.11", default-features = false, features = ["input-native"], optional = true }
+thiserror = "2"
+tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }

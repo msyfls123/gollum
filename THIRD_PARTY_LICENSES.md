@@ -14,6 +14,16 @@ License: MIT OR Apache-2.0
 Authors: The AccessKit contributors
 Repository: https://github.com/AccessKit/accesskit
 
+## accesskit_atspi_common 0.19.1
+License: MIT OR Apache-2.0
+Authors: The AccessKit contributors
+Repository: https://github.com/AccessKit/accesskit
+
+## accesskit_atspi_common 0.21.2
+License: MIT OR Apache-2.0
+Authors: The AccessKit contributors
+Repository: https://github.com/AccessKit/accesskit
+
 ## accesskit_consumer 0.38.0
 License: MIT OR Apache-2.0
 Authors: The AccessKit contributors
@@ -30,6 +40,16 @@ Authors: The AccessKit contributors
 Repository: https://github.com/AccessKit/accesskit
 
 ## accesskit_macos 0.27.3
+License: MIT OR Apache-2.0
+Authors: The AccessKit contributors
+Repository: https://github.com/AccessKit/accesskit
+
+## accesskit_unix 0.22.1
+License: MIT OR Apache-2.0
+Authors: The AccessKit contributors
+Repository: https://github.com/AccessKit/accesskit
+
+## accesskit_unix 0.24.2
 License: MIT OR Apache-2.0
 Authors: The AccessKit contributors
 Repository: https://github.com/AccessKit/accesskit
@@ -54,6 +74,18 @@ License: 0BSD OR MIT OR Apache-2.0
 Authors: Jonas Schievink <jonasschievink@gmail.com>, oyvindln <oyvindln@users.noreply.github.com>
 Copyright: Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
 Repository: https://github.com/oyvindln/adler2
+
+## aes 0.9.4
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2018-2024 The RustCrypto Project Developers; Copyright (c) 2018 Artyom Pavlov
+Repository: https://github.com/RustCrypto/block-ciphers
+
+## ahash 0.8.17
+License: MIT OR Apache-2.0
+Authors: Tom Kaitchuck <Tom.Kaitchuck@gmail.com>
+Copyright: Copyright (c) 2018 Tom Kaitchuck
+Repository: https://github.com/tkaitchuck/ahash
 
 ## aho-corasick 1.1.5
 License: Unlicense OR MIT
@@ -99,6 +131,24 @@ License: MIT OR Apache-2.0
 Authors: Zakarum <zaq.dev@icloud.com>
 Repository: https://github.com/zakarumych/allocator-api2
 
+## android_log-sys 0.3.2
+License: MIT OR Apache-2.0
+Authors: The android_log_sys Developers
+Copyright: Copyright 2016 The android_log_sys Developers; Copyright (c) 2016 The android_log_sys Developers
+Repository: https://github.com/rust-mobile/android_log-sys-rs
+
+## android_logger 0.15.1
+License: MIT OR Apache-2.0
+Authors: The android_logger Developers
+Copyright: Copyright 2016 The android_logger Developers; Copyright (c) 2016 The android_logger Developers
+Repository: https://github.com/rust-mobile/android_logger-rs
+
+## android_system_properties 0.1.7
+License: MIT OR Apache-2.0
+Authors: Nicolas Silva <nical@fastmail.com>
+Copyright: Copyright 2016 Nicolas Silva; Copyright (c) 2013 Nicolas Silva
+Repository: https://github.com/nical/android_system_properties
+
 ## annotate-snippets 0.12.18
 License: MIT OR Apache-2.0
 Copyright: Copyright (c) Individual contributors
@@ -118,6 +168,12 @@ Repository: https://github.com/dtolnay/anyhow
 License: Apache-2.0
 Authors: Brendan Zabarauskas <bjzaba@yahoo.com.au>
 Repository: https://github.com/brendanzab/approx
+
+## arbitrary 1.5.0
+License: MIT OR Apache-2.0
+Authors: The Rust-Fuzz Project Developers, Nick Fitzgerald <fitzgen@gmail.com>, Manish Goregaokar <manishsmail@gmail.com>, Simonas Kazlauskas <arbitrary@kazlauskas.me>, Brian L. Troutwine <brian@troutwine.us>, Corey Farwell <coreyf@rwell.org>
+Copyright: Copyright (c) 2019 Manish Goregaokar
+Repository: https://github.com/rust-fuzz/arbitrary/
 
 ## arc-swap 1.9.5
 License: MIT OR Apache-2.0
@@ -149,6 +205,11 @@ Authors: bluss
 Copyright: Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
 Repository: https://github.com/bluss/arrayvec
 
+## as-raw-xcb-connection 1.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright 2019 as-raw-xcb-connection Contributers
+Repository: https://github.com/psychon/as-raw-xcb-connection
+
 ## as-slice 0.2.1
 License: MIT OR Apache-2.0
 Authors: Jorge Aparicio <jorge@japaric.io>, Emil Fresk <emil.fresk@gmail.com>
@@ -160,6 +221,18 @@ License: MIT OR Apache-2.0
 Authors: Maik Klein <maikklein@googlemail.com>, Benjamin Saunders <ben.e.saunders@gmail.com>, Marijn Suijten <marijn@traverseresearch.nl>
 Copyright: Copyright 2016 Maik Klein; Copyright (c) 2016 ASH
 Repository: https://github.com/ash-rs/ash
+
+## ashpd 0.13.13
+License: MIT
+Authors: Bilal Elmoussaoui <bil.elmoussaoui@gmail.com>
+Copyright: Copyright (c) 2020 Bilal Elmoussaoui
+Repository: https://github.com/bilelmoussaoui/ashpd
+
+## ashpd 0.14.3
+License: MIT
+Authors: Bilal Elmoussaoui <bil.elmoussaoui@gmail.com>
+Copyright: Copyright (c) 2020 Bilal Elmoussaoui
+Repository: https://github.com/bilelmoussaoui/ashpd
 
 ## askama 0.14.0
 License: MIT OR Apache-2.0
@@ -175,6 +248,12 @@ Repository: https://github.com/askama-rs/askama
 License: MIT OR Apache-2.0
 Copyright: Copyright 2017-2020 Dirkjan Ochtman; Copyright (c) 2017-2020 Dirkjan Ochtman
 Repository: https://github.com/askama-rs/askama
+
+## async-broadcast 0.7.2
+License: MIT OR Apache-2.0
+Authors: Stjepan Glavina <stjepang@gmail.com>, Yoshua Wuyts <yoshuawuyts@gmail.com>, Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright 2020 Yoshua Wuyts; Copyright (c) 2020 Yoshua Wuyts
+Repository: https://github.com/smol-rs/async-broadcast
 
 ## async-channel 2.5.0
 License: Apache-2.0 OR MIT
@@ -217,6 +296,11 @@ License: Apache-2.0 OR MIT
 Authors: Stjepan Glavina <stjepang@gmail.com>
 Repository: https://github.com/smol-rs/async-process
 
+## async-recursion 1.2.0
+License: MIT OR Apache-2.0
+Authors: Robert Usher <266585+dcchut@users.noreply.github.com>
+Repository: https://github.com/dcchut/async-recursion
+
 ## async-signal 0.2.15
 License: Apache-2.0 OR MIT
 Authors: John Nunley <dev@notgull.net>
@@ -237,6 +321,22 @@ License: Apache-2.0 OR MIT
 Authors: Stjepan Glavina <stjepang@gmail.com>, Contributors to futures-rs
 Copyright: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
 Repository: https://github.com/smol-rs/atomic-waker
+
+## atspi 0.29.0
+License: Apache-2.0 OR MIT
+Authors: Alberto Tirla <albertotirla@gmail.com>, DataTriny <datatriny@gmail.com>, Luuk van der Duim <luukvanderduim@gmail.com>, Michael Connor Buchan <mikey@blindcomputing.org>, Tait Hoyem <tait@tait.tech>
+Copyright: Copyright (c) 2022 Tait Hoyem <tait@tait.tech>
+Repository: https://github.com/odilia-app/atspi
+
+## atspi-common 0.13.0
+License: Apache-2.0 OR MIT
+Copyright: Copyright (c) 2022 Tait Hoyem <tait@tait.tech>
+Repository: https://github.com/odilia-app/atspi
+
+## atspi-proxies 0.13.0
+License: Apache-2.0 OR MIT
+Copyright: Copyright (c) 2022 Tait Hoyem <tait@tait.tech>
+Repository: https://github.com/odilia-app/atspi
 
 ## autocfg 1.5.2
 License: Apache-2.0 OR MIT
@@ -302,11 +402,29 @@ License: MIT OR Apache-2.0
 Authors: Alex Crichton <alex@alexcrichton.com>, David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/dtolnay/basic-toml
 
+## bindgen 0.65.1
+License: BSD-3-Clause
+Authors: Jyun-Yan You <jyyou.tw@gmail.com>, Emilio Cobos Álvarez <emilio@crisal.io>, Nick Fitzgerald <fitzgen@gmail.com>, The Servo project developers
+Copyright: Copyright (c) 2013, Jyun-Yan You
+Repository: https://github.com/rust-lang/rust-bindgen
+
 ## bit-set 0.10.0
 License: Apache-2.0 OR MIT
 Authors: Alexis Beingessner <a.beingessner@gmail.com>
 Copyright: Copyright (c) 2026 The Rust Project Developers
 Repository: https://github.com/contain-rs/bit-set
+
+## bit-set 0.11.1
+License: Apache-2.0 OR MIT
+Authors: Alexis Beingessner <a.beingessner@gmail.com>
+Copyright: Copyright (c) 2023 The Rust Project Developers
+Repository: https://github.com/contain-rs/bit-vec
+
+## bit-vec 0.10.2
+License: Apache-2.0 OR MIT
+Authors: Alexis Beingessner <a.beingessner@gmail.com>
+Copyright: Copyright (c) 2023 The Rust Project Developers
+Repository: https://github.com/contain-rs/bit-vec
 
 ## bit-vec 0.9.1
 License: Apache-2.0 OR MIT
@@ -338,6 +456,11 @@ Authors: Brian Langenberger <bjl@usa.net>
 Copyright: Copyright (c) 2017 Brian Langenberger
 Repository: https://github.com/tuffy/bitstream-io
 
+## block 0.1.6
+License: MIT
+Authors: Steven Sheldon
+Repository: http://github.com/SSheldon/rust-block
+
 ## block-buffer 0.10.4
 License: MIT OR Apache-2.0
 Authors: RustCrypto Developers
@@ -345,6 +468,12 @@ Copyright: Copyright (c) 2018-2019 The RustCrypto Project Developers
 Repository: https://github.com/RustCrypto/utils
 
 ## block-buffer 0.12.3
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2018-2025 The RustCrypto Project Developers
+Repository: https://github.com/RustCrypto/utils
+
+## block-padding 0.4.2
 License: MIT OR Apache-2.0
 Authors: RustCrypto Developers
 Copyright: Copyright (c) 2018-2025 The RustCrypto Project Developers
@@ -440,6 +569,18 @@ Authors: Carl Lerche <me@carllerche.com>, Sean McArthur <sean@seanmonstar.com>
 Copyright: Copyright (c) 2018 Carl Lerche
 Repository: https://github.com/tokio-rs/bytes
 
+## calloop 0.14.5
+License: MIT
+Authors: Elinor Berger <elinor@safaradeg.net>
+Copyright: Copyright (c) 2018 Victor Berger
+Repository: https://github.com/Smithay/calloop
+
+## calloop-wayland-source 0.4.2
+License: MIT
+Authors: Kirill Chibisov <contact@kchibisov.com>
+Copyright: Copyright (c) 2023 Kirill Chibisov
+Repository: https://github.com/smithay/calloop-wayland-source
+
 ## camino 1.2.6
 License: MIT OR Apache-2.0
 Authors: Without Boats <saoirse@without.boats>, Ashley Williams <ashley666ashley@gmail.com>, Steve Klabnik <steve@steveklabnik.com>, Rain <rain@sunshowers.io>
@@ -453,6 +594,12 @@ Repository: https://github.com/rust-lang/cargo
 License: MIT
 Authors: Oliver Schneider <git-spam-no-reply9815368754983@oli-obk.de>
 Repository: https://github.com/oli-obk/cargo_metadata
+
+## cbc 0.2.1
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2018-2022 RustCrypto Developers; Copyright (c) 2018 Artyom Pavlov
+Repository: https://github.com/RustCrypto/block-modes
 
 ## cbindgen 0.28.0
 License: MPL-2.0
@@ -468,6 +615,17 @@ Repository: https://github.com/mozilla/cbindgen
 License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2014 Alex Crichton
 Repository: https://github.com/rust-lang/cc-rs
+
+## cexpr 0.6.0
+License: Apache-2.0/MIT
+Authors: Jethro Beekman <jethro@jbeekman.nl>
+Repository: https://github.com/jethrogb/rust-cexpr
+
+## cfg-if 0.1.10
+License: MIT/Apache-2.0
+Authors: Alex Crichton <alex@alexcrichton.com>
+Copyright: Copyright (c) 2014 Alex Crichton
+Repository: https://github.com/alexcrichton/cfg-if
 
 ## cfg-if 1.0.5
 License: MIT OR Apache-2.0
@@ -492,6 +650,17 @@ License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2014, Kang Seonghoon.
 Repository: https://github.com/chronotope/chrono
 
+## cipher 0.5.3
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2016-2025 RustCrypto Developers
+Repository: https://github.com/RustCrypto/traits
+
+## clang-sys 1.9.1
+License: Apache-2.0
+Authors: Kyle Mayes <kyle@mayeses.com>
+Repository: https://github.com/KyleMayes/clang-sys
+
 ## cmake 0.1.58
 License: MIT OR Apache-2.0
 Authors: Alex Crichton <alex@alexcrichton.com>
@@ -503,6 +672,18 @@ License: Apache-2.0 OR MIT
 Authors: RustCrypto Developers
 Copyright: Copyright (c) 2022-2026 The RustCrypto Project Developers
 Repository: https://github.com/RustCrypto/utils
+
+## cocoa 0.20.2
+License: MIT / Apache-2.0
+Authors: The Servo Project Developers
+Copyright: Copyright (c) 2012-2013 Mozilla Foundation
+Repository: https://github.com/servo/core-foundation-rs
+
+## cocoa-foundation 0.2.1
+License: MIT OR Apache-2.0
+Authors: The Servo Project Developers
+Copyright: Copyright (c) 2012-2013 Mozilla Foundation
+Repository: https://github.com/servo/core-foundation-rs
 
 ## codespan-reporting 0.13.1
 License: Apache-2.0
@@ -532,11 +713,29 @@ License: Apache-2.0 OR MIT
 Authors: Stjepan Glavina <stjepang@gmail.com>, Taiki Endo <te316e89@gmail.com>, John Nunley <dev@notgull.net>
 Repository: https://github.com/smol-rs/concurrent-queue
 
+## console_error_panic_hook 0.1.7
+License: Apache-2.0/MIT
+Authors: Nick Fitzgerald <fitzgen@gmail.com>
+Copyright: Copyright (c) 2018 Nick Fitzgerald
+Repository: https://github.com/rustwasm/console_error_panic_hook
+
 ## const-oid 0.10.3
 License: Apache-2.0 OR MIT
 Authors: RustCrypto Developers
 Copyright: Copyright (c) 2020-2026 The RustCrypto Project Developers
 Repository: https://github.com/RustCrypto/formats
+
+## const-random 0.1.20
+License: MIT OR Apache-2.0
+Authors: Tom Kaitchuck <Tom.Kaitchuck@gmail.com>
+Copyright: Copyright (c) 2016 Amanieu d'Antras
+Repository: https://github.com/tkaitchuck/constrandom
+
+## const-random-macro 0.1.18
+License: MIT OR Apache-2.0
+Authors: Tom Kaitchuck <Tom.Kaitchuck@gmail.com>
+Copyright: Copyright (c) 2016 Amanieu d'Antras
+Repository: https://github.com/tkaitchuck/constrandom
 
 ## convert_case 0.10.0
 License: MIT
@@ -550,8 +749,26 @@ Authors: The Servo Project Developers
 Copyright: Copyright (c) 2012-2013 Mozilla Foundation
 Repository: https://github.com/servo/core-foundation-rs
 
+## core-foundation 0.7.0
+License: MIT / Apache-2.0
+Authors: The Servo Project Developers
+Copyright: Copyright (c) 2012-2013 Mozilla Foundation
+Repository: https://github.com/servo/core-foundation-rs
+
+## core-foundation-sys 0.7.0
+License: MIT / Apache-2.0
+Authors: The Servo Project Developers
+Copyright: Copyright (c) 2012-2013 Mozilla Foundation
+Repository: https://github.com/servo/core-foundation-rs
+
 ## core-foundation-sys 0.8.7
 License: MIT OR Apache-2.0
+Authors: The Servo Project Developers
+Copyright: Copyright (c) 2012-2013 Mozilla Foundation
+Repository: https://github.com/servo/core-foundation-rs
+
+## core-graphics 0.19.2
+License: MIT / Apache-2.0
 Authors: The Servo Project Developers
 Copyright: Copyright (c) 2012-2013 Mozilla Foundation
 Repository: https://github.com/servo/core-foundation-rs
@@ -568,11 +785,23 @@ Authors: The Servo Project Developers
 Copyright: Copyright (c) 2012-2013 Mozilla Foundation
 Repository: https://github.com/servo/core-foundation-rs
 
+## core-media-sys 0.1.2
+License: MIT
+Authors: luozijun <luozijun.assistant@gmail.com>
+Copyright: Copyright (c) 2018 寧靜
+Repository: https://github.com/luozijun/rust-core-media-sys
+
 ## core-text 21.0.0
 License: MIT OR Apache-2.0
 Authors: The Servo Project Developers
 Copyright: Copyright (c) 2012-2013 Mozilla Foundation
 Repository: https://github.com/servo/core-foundation-rs
+
+## core-video-sys 0.1.4
+License: MIT
+Authors: luozijun <luozijun.assistant@gmail.com>, michael.laifx <cihv2@163.com>
+Copyright: Copyright (c) 2018 寧靜
+Repository: https://github.com/luozijun/rust-core-video-sys
 
 ## core_detect 1.0.0
 License: MIT/Apache-2.0
@@ -591,6 +820,12 @@ License: MIT OR Apache-2.0
 Authors: Jeremy Soller <jeremy@system76.com>
 Copyright: Copyright (c) 2022 System76
 Repository: https://github.com/pop-os/cosmic-text
+
+## cpubits 0.1.1
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2023-2026 The RustCrypto Project Developers
+Repository: https://github.com/RustCrypto/utils
 
 ## cpufeatures 0.2.17
 License: MIT OR Apache-2.0
@@ -629,6 +864,12 @@ Repository: https://github.com/crossbeam-rs/crossbeam
 License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2019 The Crossbeam Project Developers
 Repository: https://github.com/crossbeam-rs/crossbeam
+
+## crunchy 0.2.4
+License: MIT
+Authors: Eira Fransham <jackefransham@gmail.com>
+Copyright: Copyright 2017-2023 Eira Fransham.
+Repository: https://github.com/eira-fransham/crunchy
 
 ## crypto-common 0.1.7
 License: MIT OR Apache-2.0
@@ -670,6 +911,11 @@ License: MIT
 Authors: Ted Driggs <ted.driggs@outlook.com>
 Copyright: Copyright (c) 2017 Ted Driggs
 Repository: https://github.com/TedDriggs/darling
+
+## data-encoding 2.11.1
+License: MIT
+Copyright: Copyright (c) 2015-2020 Julien Cretin; Copyright (c) 2017-2020 Google Inc.
+Repository: https://github.com/ia0/data-encoding
 
 ## data-url 0.3.2
 License: MIT OR Apache-2.0
@@ -753,6 +999,12 @@ Authors: Slint Developers <info@slint.dev>
 Copyright: Copyright (c) 2020 Olivier Goffart <ogoffart@sixtyfps.io>
 Repository: https://github.com/slint-ui/document-features
 
+## downcast-rs 1.2.1
+License: MIT/Apache-2.0
+Authors: Ashish Myles <marcianx@gmail.com>, Runji Wang <wangrunji0408@163.com>
+Copyright: Copyright (c) 2020 Ashish Myles and contributors
+Repository: https://github.com/marcianx/downcast-rs
+
 ## dpi 0.1.2
 License: Apache-2.0 AND MIT
 Copyright: Copyright (c) 2018 Jorge Aparicio; Copyright © 2005-2020 Rich Felker, et al.
@@ -762,6 +1014,11 @@ Repository: https://github.com/rust-windowing/winit
 License: CC0-1.0 OR MIT-0 OR Apache-2.0
 Authors: Kornel <kornel@geekhood.net>
 Repository: https://gitlab.com/kornelski/dunce
+
+## dwrote 0.11.5
+License: MPL-2.0
+Authors: The Servo Project Developers, Vladimir Vukicevic <vladimir@pobox.com>
+Repository: https://github.com/servo/dwrote-rs
 
 ## dyn-clone 1.0.20
 License: MIT OR Apache-2.0
@@ -797,6 +1054,11 @@ Authors: Andrew Gallant <jamslam@gmail.com>
 Copyright: Copyright (c) 2015 Andrew Gallant
 Repository: https://github.com/BurntSushi/encoding_rs_io
 
+## endi 1.1.1
+License: MIT
+Authors: Zeeshan Ali Khan <zeenix@gmail.com>
+Repository: https://github.com/zeenix/endi
+
 ## enum-iterator 2.3.0
 License: 0BSD
 Authors: Stephane Raux <stephaneyfx@gmail.com>
@@ -815,10 +1077,27 @@ Authors: Anton Lazarev <https://antonok.com>
 Copyright: Copyright (c) 2019 Anton Lazarev
 Repository: https://gitlab.com/antonok/enum_dispatch
 
+## enumflags2 0.7.12
+License: MIT OR Apache-2.0
+Authors: maik klein <maikklein@googlemail.com>, Maja Kądziołka <maya@compilercrim.es>
+Copyright: Copyright 2017-2023 Maik Klein, Maja Kądziołka; Copyright (c) 2017-2023 Maik Klein, Maja Kądziołka
+Repository: https://github.com/meithecatte/enumflags2
+
+## enumflags2_derive 0.7.12
+License: MIT OR Apache-2.0
+Authors: maik klein <maikklein@googlemail.com>, Maja Kądziołka <maya@compilercrim.es>
+Copyright: Copyright [2017] [Maik Klein]; Copyright (c) 2017 Maik Klein
+Repository: https://github.com/meithecatte/enumflags2
+
 ## enumn 0.1.14
 License: MIT OR Apache-2.0
 Authors: David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/dtolnay/enumn
+
+## env_filter 0.1.4
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) Individual contributors
+Repository: https://github.com/rust-cli/env_logger
 
 ## equator 0.4.2
 License: MIT
@@ -904,6 +1183,12 @@ License: BSD-3-Clause
 Authors: Ian Wagner <ian@stadiamaps.com>, Jacob Fielding <jacob@rallista.app>, Luke Seelenbinder <luke@stadiamaps.com>
 Repository: https://github.com/stadiamaps/ferrostar
 
+## filedescriptor 0.8.3
+License: MIT
+Authors: Wez Furlong
+Copyright: Copyright (c) 2018 Wez Furlong
+Repository: https://github.com/wezterm/wezterm
+
 ## find-msvc-tools 0.1.18
 License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2014 Alex Crichton
@@ -945,6 +1230,11 @@ Authors: Scallop Ye <yescallop@gmail.com>
 Copyright: Copyright (c) 2021 Scallop Ye
 Repository: https://github.com/yescallop/fluent-uri-rs
 
+## flume 0.11.1
+License: Apache-2.0/MIT
+Authors: Joshua Barretto <joshua.s.barretto@gmail.com>
+Repository: https://github.com/zesterer/flume
+
 ## flume 0.12.0
 License: Apache-2.0/MIT
 Authors: Joshua Barretto <joshua.s.barretto@gmail.com>
@@ -977,6 +1267,11 @@ License: MIT OR Apache-2.0
 Copyright: Copyright 2019 Fontations Developers; Copyright (c) 2019 Fontations Developers
 Repository: https://github.com/googlefonts/fontations
 
+## fontconfig-parser 0.5.9
+License: MIT
+Copyright: Copyright (c) 2021 Riey
+Repository: https://github.com/Riey/fontconfig-parser
+
 ## fontdb 0.23.0
 License: MIT
 Authors: Yevhenii Reizner <razrfalcon@gmail.com>
@@ -989,6 +1284,12 @@ Authors: Yevhenii Reizner <razrfalcon@gmail.com>
 Copyright: Copyright (c) 2020 Yevhenii Reizner
 Repository: https://github.com/RazrFalcon/fontdb
 
+## foreign-types 0.3.2
+License: MIT/Apache-2.0
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2017 The foreign-types Developers
+Repository: https://github.com/sfackler/foreign-types
+
 ## foreign-types 0.5.0
 License: MIT/Apache-2.0
 Authors: Steven Fackler <sfackler@gmail.com>
@@ -996,6 +1297,12 @@ Copyright: Copyright (c) 2017 The foreign-types Developers
 Repository: https://github.com/sfackler/foreign-types
 
 ## foreign-types-macros 0.2.4
+License: MIT/Apache-2.0
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2017 The foreign-types Developers
+Repository: https://github.com/sfackler/foreign-types
+
+## foreign-types-shared 0.1.1
 License: MIT/Apache-2.0
 Authors: Steven Fackler <sfackler@gmail.com>
 Copyright: Copyright (c) 2017 The foreign-types Developers
@@ -1012,6 +1319,12 @@ License: MIT OR Apache-2.0
 Authors: The rust-url developers
 Copyright: Copyright (c) 2013-2016 The rust-url developers
 Repository: https://github.com/servo/rust-url
+
+## freetype-sys 0.20.1
+License: MIT
+Authors: Coeuvre <coeuvre@gmail.com>
+Copyright: Copyright (c) 2014 PistonDevelopers
+Repository: https://github.com/PistonDevelopers/freetype-sys.git
 
 ## fs-err 2.11.0
 License: MIT/Apache-2.0
@@ -1101,6 +1414,11 @@ License: MIT
 Copyright: Copyright (c) 2019
 Repository: https://github.com/georust/geographiclib-rs
 
+## gethostname 1.1.0
+License: Apache-2.0
+Authors: Sebastian Wiesner <sebastian@swsnr.de>
+Repository: https://codeberg.org/swsnr/gethostname.rs.git
+
 ## getrandom 0.2.17
 License: MIT OR Apache-2.0
 Authors: The Rand Project Developers
@@ -1159,6 +1477,11 @@ Copyright: Copyright (c) 2017 Gilad Naaman
 Repository: https://github.com/gilnaa/globwalk
 
 ## glow 0.17.0
+License: MIT OR Apache-2.0 OR Zlib
+Authors: Joshua Groves <josh@joshgroves.com>, Dzmitry Malyshau <kvarkus@gmail.com>
+Repository: https://github.com/grovesNL/glow
+
+## glow 0.18.0
 License: MIT OR Apache-2.0 OR Zlib
 Authors: Joshua Groves <josh@joshgroves.com>, Dzmitry Malyshau <kvarkus@gmail.com>
 Repository: https://github.com/grovesNL/glow
@@ -1222,6 +1545,18 @@ Authors: Longbridge
 Copyright: Copyright 2022 - 2025 Zed Industries, Inc.; Copyright 2026 Longbridge.
 Repository: https://github.com/longbridge/gpui-fast
 
+## gpui-fast-ios 0.1.24
+License: Apache-2.0
+Authors: Longbridge
+Copyright: Copyright 2022 - 2025 Zed Industries, Inc.; Copyright 2026 Longbridge.
+Repository: https://github.com/longbridge/gpui-fast
+
+## gpui-fast-linux 0.1.24
+License: Apache-2.0
+Authors: Longbridge
+Copyright: Copyright 2022 - 2025 Zed Industries, Inc.; Copyright 2026 Longbridge.
+Repository: https://github.com/longbridge/gpui-fast
+
 ## gpui-fast-macos 0.1.24
 License: Apache-2.0
 Authors: Longbridge
@@ -1241,6 +1576,18 @@ Copyright: Copyright 2022 - 2025 Zed Industries, Inc.; Copyright 2026 Longbridge
 Repository: https://github.com/longbridge/gpui-fast
 
 ## gpui-fast-scheduler 0.1.24
+License: Apache-2.0
+Authors: Longbridge
+Copyright: Copyright 2022 - 2025 Zed Industries, Inc.; Copyright 2026 Longbridge.
+Repository: https://github.com/longbridge/gpui-fast
+
+## gpui-fast-web 0.1.24
+License: Apache-2.0
+Authors: Longbridge
+Copyright: Copyright 2022 - 2025 Zed Industries, Inc.; Copyright 2026 Longbridge.
+Repository: https://github.com/longbridge/gpui-fast
+
+## gpui-fast-wgpu 0.1.24
 License: Apache-2.0
 Authors: Longbridge
 Copyright: Copyright 2022 - 2025 Zed Industries, Inc.; Copyright 2026 Longbridge.
@@ -1271,6 +1618,9 @@ License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2026 SWAT Mobility Pte. Ltd.; Copyright (c) 2023, MapLibre contributors; Copyright (c) 2020, Mapbox; Copyright (c) 2021 MapLibre contributors; Copyright (c) 2018-2021 MapTiler.com; Copyright (c) 2014-2020 Mapbox; Copyright (c) 2015, Mapbox; Copyright (c) 2021, Mapbox; Copyright (c) 2018, Vladimir Agafonkin; Copyright Vis.gl contributors.; Copyright (c) 2021 Uber Technologies, Inc.; Copyright contributors to the kepler.gl project; Copyright (c) 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State; Copyright (c) 2016, Project OSRM contributors; Copyright (c) 2024, MapTiler.com & OpenMapTiles contributors.; Copyright (c) 2015, CartoDB Inc.; Copyright (c) 2023 Zsolt Ero; Copyright (c) 2018, Björn Harrtell (FlatGeobuf reference test data)
 Repository: https://github.com/swatmobility/gpui-maps
 
+## gpui-pre 0.3.16
+License: Unknown
+
 ## gpui-pre-macros 0.3.16
 License: Apache-2.0
 Copyright: Copyright 2022 - 2025 Zed Industries, Inc.
@@ -1296,7 +1646,22 @@ License: Apache-2.0
 Copyright: Copyright 2022 - 2025 Zed Industries, Inc.
 Repository: https://github.com/zed-industries/gpui
 
+## gpui_platform_ios 0.3.0
+License: Apache-2.0
+Copyright: Copyright 2022 - 2025 Zed Industries, Inc.
+Repository: https://github.com/zed-industries/gpui
+
+## gpui_platform_linux 0.3.0
+License: Apache-2.0
+Copyright: Copyright 2022 - 2025 Zed Industries, Inc.
+Repository: https://github.com/zed-industries/gpui
+
 ## gpui_platform_macos 0.3.0
+License: Apache-2.0
+Copyright: Copyright 2022 - 2025 Zed Industries, Inc.
+Repository: https://github.com/zed-industries/gpui
+
+## gpui_platform_web 0.3.0
 License: Apache-2.0
 Copyright: Copyright 2022 - 2025 Zed Industries, Inc.
 Repository: https://github.com/zed-industries/gpui
@@ -1312,6 +1677,11 @@ Copyright: Copyright 2022 - 2025 Zed Industries, Inc.
 Repository: https://github.com/zed-industries/gpui
 
 ## gpui_renderer_d3d11 0.3.0
+License: Apache-2.0
+Copyright: Copyright 2022 - 2025 Zed Industries, Inc.
+Repository: https://github.com/zed-industries/gpui
+
+## gpui_renderer_wgpu 0.3.0
 License: Apache-2.0
 Copyright: Copyright 2022 - 2025 Zed Industries, Inc.
 Repository: https://github.com/zed-industries/gpui
@@ -1374,6 +1744,12 @@ Authors: Amanieu d'Antras <amanieu@gmail.com>
 Copyright: Copyright (c) 2016 Amanieu d'Antras
 Repository: https://github.com/rust-lang/hashbrown
 
+## hashbrown 0.14.5
+License: MIT OR Apache-2.0
+Authors: Amanieu d'Antras <amanieu@gmail.com>
+Copyright: Copyright (c) 2016 Amanieu d'Antras
+Repository: https://github.com/rust-lang/hashbrown
+
 ## hashbrown 0.16.1
 License: MIT OR Apache-2.0
 Authors: Amanieu d'Antras <amanieu@gmail.com>
@@ -1408,11 +1784,32 @@ License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2015 The Rust Project Developers
 Repository: https://github.com/withoutboats/heck
 
+## hermit-abi 0.5.3
+License: MIT OR Apache-2.0
+Repository: https://github.com/hermit-os/hermit-rs
+
 ## hex 0.4.3
 License: MIT OR Apache-2.0
 Authors: KokaKiwi <kokakiwi@kokakiwi.net>
 Copyright: Copyright (c) 2013-2014 The Rust Project Developers.; Copyright (c) 2015-2020 The rust-hex Developers
 Repository: https://github.com/KokaKiwi/rust-hex
+
+## hkdf 0.13.0
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2015-2018 Vlad Filippov; Copyright (c) 2018-2021 RustCrypto Developers
+Repository: https://github.com/RustCrypto/KDFs/
+
+## hmac 0.13.0
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2017 Artyom Pavlov
+Repository: https://github.com/RustCrypto/MACs
+
+## home 0.5.12
+License: MIT OR Apache-2.0
+Authors: Brian Anderson <andersrb@gmail.com>
+Repository: https://github.com/rust-lang/cargo
 
 ## html5ever 0.27.0
 License: MIT OR Apache-2.0
@@ -1504,6 +1901,12 @@ Repository: https://github.com/iShape-Rust/iTree
 ## iana-time-zone 0.1.65
 License: MIT OR Apache-2.0
 Authors: Andrew Straw <strawman@astraw.com>, René Kijewski <rene.kijewski@fu-berlin.de>, Ryan Lopopolo <rjl@hyperbo.la>
+Copyright: Copyright 2020 Andrew Straw; Copyright (c) 2020 Andrew D. Straw
+Repository: https://github.com/strawlab/iana-time-zone
+
+## iana-time-zone-haiku 0.1.2
+License: MIT OR Apache-2.0
+Authors: René Kijewski <crates.io@k6i.de>
 Copyright: Copyright 2020 Andrew Straw; Copyright (c) 2020 Andrew D. Straw
 Repository: https://github.com/strawlab/iana-time-zone
 
@@ -1632,6 +2035,29 @@ License: Apache-2.0 OR MIT
 Copyright: Copyright (c) 2016--2017
 Repository: https://github.com/indexmap-rs/indexmap
 
+## inotify 0.11.5
+License: ISC
+Copyright: Copyright (c) Hanno Braun and contributors
+Repository: https://github.com/hannobraun/inotify-rs
+
+## inotify-sys 0.1.8
+License: ISC
+Authors: Hanno Braun <hb@hannobraun.de>
+Copyright: Copyright (c) Hanno Braun and contributors
+Repository: https://github.com/hannobraun/inotify-sys
+
+## inout 0.2.6
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2022-2025 The RustCrypto Project Developers; Copyright (c) 2022 Artyom Pavlov
+Repository: https://github.com/RustCrypto/utils
+
+## interpolate_name 0.2.4
+License: MIT
+Authors: Luca Barbato <lu_zero@gentoo.org>
+Copyright: Copyright (c) 2018 Luca Barbato
+Repository: https://github.com/lu-zero/interpolate_name
+
 ## inventory 0.3.27
 License: MIT OR Apache-2.0
 Authors: David Tolnay <dtolnay@gmail.com>
@@ -1642,6 +2068,18 @@ License: MIT OR Apache-2.0
 Authors: Kris Price <kris@krisprice.nz>
 Copyright: Copyright 2017 Juniper Networks, Inc.
 Repository: https://github.com/krisprice/ipnet
+
+## is-docker 0.2.0
+License: MIT
+Authors: Sean Larkin <TheLarkInn@users.noreply.github.com>
+Copyright: Copyright (c) 2023 Sean Larkin
+Repository: https://github.com/TheLarkInn/is-docker
+
+## is-wsl 0.4.0
+License: MIT
+Authors: Sean Larkin <TheLarkInn@users.noreply.github.com>
+Copyright: Copyright (c) 2023 Sean Larkin
+Repository: https://github.com/TheLarkInn/is-wsl
 
 ## itertools 0.11.0
 License: MIT OR Apache-2.0
@@ -1720,6 +2158,32 @@ Authors: Andrew Gallant <jamslam@gmail.com>
 Copyright: Copyright (c) 2015 Andrew Gallant
 Repository: https://github.com/BurntSushi/jiff
 
+## jni 0.22.5
+License: MIT OR Apache-2.0
+Authors: jni team
+Repository: https://github.com/jni-rs/jni-rs
+
+## jni-macros 0.22.5
+License: MIT OR Apache-2.0
+Repository: https://github.com/jni-rs/jni-rs
+
+## jni-sys 0.3.1
+License: MIT OR Apache-2.0
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2015 The rust-jni-sys Developers
+Repository: https://github.com/jni-rs/jni-sys
+
+## jni-sys 0.4.1
+License: MIT OR Apache-2.0
+Authors: Steven Fackler <sfackler@gmail.com>, Robert Bragg <robert@sixbynine.org>
+Copyright: Copyright (c) 2015 The rust-jni-sys Developers
+Repository: https://github.com/jni-rs/jni-sys
+
+## jni-sys-macros 0.4.1
+License: MIT OR Apache-2.0
+Authors: Robert Bragg <robert@sixbynine.org>
+Repository: https://github.com/jni-rs/jni-sys
+
 ## jobserver 0.1.36
 License: MIT OR Apache-2.0
 Authors: Alex Crichton <alex@alexcrichton.com>
@@ -1748,6 +2212,18 @@ License: Apache-2.0
 Authors: Brendan Zabarauskas <bjzaba@yahoo.com.au>, Corey Richardson, Arseny Kapoulkine, Pierre Krieger <pierre.krieger1708@gmail.com>
 Repository: https://github.com/brendanzab/gl-rs/
 
+## kqueue 1.2.1
+License: MIT
+Authors: William Orr <will@worrbase.com>
+Copyright: Copyright (c) 2016 William Orr <will@worrbase.com>
+Repository: https://gitlab.com/rust-kqueue/rust-kqueue
+
+## kqueue-sys 1.1.2
+License: MIT
+Authors: William Orr <will@worrbase.com>, Daniel (dmilith) Dettlaff <dmilith@me.com>
+Copyright: Copyright (c) 2016 William Orr <will@worrbase.com>
+Repository: https://gitlab.com/rust-kqueue/rust-kqueue-sys
+
 ## kurbo 0.11.3
 License: Apache-2.0 OR MIT
 Authors: Raph Levien <raph.levien@gmail.com>
@@ -1764,6 +2240,11 @@ License: MIT OR Apache-2.0
 Authors: Marvin Löbel <loebel.marvin@gmail.com>
 Repository: https://github.com/rust-lang-nursery/lazy-static.rs
 
+## lazycell 1.3.0
+License: MIT/Apache-2.0
+Authors: Alex Crichton <alex@alexcrichton.com>, Nikita Pekin <contact@nikitapek.in>
+Repository: https://github.com/indiv0/lazycell
+
 ## lebe 0.5.3
 License: BSD-3-Clause
 Authors: johannesvollmer <contact@johannesvollmer.com>
@@ -1774,6 +2255,12 @@ Repository: https://github.com/johannesvollmer/lebe
 License: MIT OR Apache-2.0
 Copyright: Copyright (c) The Rust Project Developers
 Repository: https://github.com/rust-lang/libc
+
+## libfuzzer-sys 0.4.13
+License: (MIT OR Apache-2.0) AND NCSA
+Authors: The rust-fuzz Project Developers
+Copyright: Copyright (c) 2010 The Rust Project Developers
+Repository: https://github.com/rust-fuzz/libfuzzer
 
 ## libloading 0.8.9
 License: ISC
@@ -1786,6 +2273,12 @@ License: MIT
 Authors: Alex Crichton <alex@alexcrichton.com>, Amanieu d'Antras <amanieu@gmail.com>, Jorge Aparicio <japaricious@gmail.com>, Trevor Gross <tg@trevorgross.com>
 Copyright: Copyright (c) 2018 Jorge Aparicio; Copyright © 2005-2020 Rich Felker, et al.
 Repository: https://github.com/rust-lang/compiler-builtins
+
+## libredox 0.1.25
+License: MIT
+Authors: 4lDO2 <4lDO2@protonmail.com>
+Copyright: Copyright (c) 2023 4lDO2
+Repository: https://gitlab.redox-os.org/redox-os/libredox.git
 
 ## linebender_resource_handle 0.1.1
 License: Apache-2.0 OR MIT
@@ -1800,6 +2293,16 @@ Repository: https://github.com/mmastrac/linktime
 License: Apache-2.0 OR MIT
 Authors: Matt Mastracci <matthew@mastracci.com>
 Repository: https://github.com/mmastrac/linktime
+
+## linux-raw-sys 0.12.1
+License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+Authors: Dan Gohman <dev@sunfishcode.online>
+Repository: https://github.com/sunfishcode/linux-raw-sys
+
+## linux-raw-sys 0.4.15
+License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+Authors: Dan Gohman <dev@sunfishcode.online>
+Repository: https://github.com/sunfishcode/linux-raw-sys
 
 ## litemap 0.8.3
 License: Unicode-3.0
@@ -1884,6 +2387,11 @@ License: MIT/Apache-2.0
 Authors: Jonathan Reem <jonathan.reem@gmail.com>
 Repository: https://github.com/reem/rust-mac.git
 
+## mac-notification-sys 0.6.16
+License: MIT/Apache-2.0
+Authors: Felix Döring <development@felixdoering.com>, Hendrik Sollich <hendrik@hoodie.de>
+Repository: https://github.com/h4llow3En/mac-notification-sys
+
 ## mach2 0.6.0
 License: BSD-2-Clause OR MIT OR Apache-2.0
 Copyright: Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
@@ -1893,6 +2401,23 @@ Repository: https://github.com/JohnTitor/mach2
 License: BSD-2-Clause OR MIT OR Apache-2.0
 Copyright: Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
 Repository: https://github.com/JohnTitor/mach2
+
+## macro_rules_attribute 0.2.3
+License: Apache-2.0 OR MIT OR Zlib
+Authors: Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+Copyright: Copyright 2019 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>; Copyright (c) 2019 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+Repository: https://github.com/danielhenrymantilla/macro_rules_attribute-rs
+
+## macro_rules_attribute-proc_macro 0.2.3
+License: Apache-2.0 OR MIT OR Zlib
+Authors: Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+Copyright: Copyright 2019 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>; Copyright (c) 2019 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+Repository: https://github.com/danielhenrymantilla/macro_rules_attribute-rs
+
+## malloc_buf 0.0.6
+License: MIT
+Authors: Steven Sheldon
+Repository: https://github.com/SSheldon/malloc_buf
 
 ## markdown 1.0.0
 License: MIT
@@ -1916,6 +2441,12 @@ License: MIT
 Copyright: Copyright (c) 2021 Joshua Holmer
 Repository: https://github.com/shssoichiro/maybe-rayon
 
+## md-5 0.11.0
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2016-2026 The RustCrypto Project Developers; Copyright (c) 2016 Artyom Pavlov; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2006-2009 Graydon Hoare
+Repository: https://github.com/RustCrypto/hashes
+
 ## memchr 2.8.4
 License: Unlicense OR MIT
 Authors: Andrew Gallant <jamslam@gmail.com>, bluss
@@ -1927,6 +2458,18 @@ License: MIT OR Apache-2.0
 Authors: Dan Burkert <dan@danburkert.com>, Yevhenii Reizner <razrfalcon@gmail.com>, The Contributors
 Copyright: Copyright (c) 2020 Yevhenii Reizner; Copyright (c) 2015 Dan Burkert
 Repository: https://github.com/RazrFalcon/memmap2-rs
+
+## memoffset 0.9.1
+License: MIT
+Authors: Gilad Naaman <gilad.naaman@gmail.com>
+Copyright: Copyright (c) 2017 Gilad Naaman
+Repository: https://github.com/Gilnaa/memoffset
+
+## metal 0.18.0
+License: MIT OR Apache-2.0
+Authors: GFX Developers
+Copyright: Copyright (c) 2010 The Rust Project Developers
+Repository: https://github.com/gfx-rs/metal-rs
 
 ## mime 0.3.18
 License: MIT OR Apache-2.0
@@ -1998,17 +2541,38 @@ Authors: gfx-rs developers
 Copyright: Copyright (c) 2025 The gfx-rs developers
 Repository: https://github.com/gfx-rs/wgpu
 
+## naga 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
 ## naga-types 30.0.2
 License: MIT OR Apache-2.0
 Authors: gfx-rs developers
 Copyright: Copyright (c) 2025 The gfx-rs developers
 Repository: https://github.com/gfx-rs/wgpu
 
+## naga-types 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## nanorand 0.7.0
+License: Zlib
+Authors: Lucy <lucy@absolucy.moe>
+Copyright: Copyright (c) 2021 lucy
+Repository: https://github.com/Absolucy/nanorand-rs
+
 ## native-tls 0.2.18
 License: MIT OR Apache-2.0
 Authors: Steven Fackler <sfackler@gmail.com>
 Copyright: Copyright (c) 2016 The rust-native-tls Developers
 Repository: https://github.com/rust-native-tls/rust-native-tls
+
+## ndk-sys 0.6.0+11769913
+License: MIT OR Apache-2.0
+Authors: The Rust Windowing contributors
+Repository: https://github.com/rust-mobile/ndk
 
 ## new_debug_unreachable 1.0.6
 License: MIT
@@ -2026,6 +2590,30 @@ License: Apache-2.0 OR MIT
 Authors: Parity Technologies <admin@parity.io>
 Copyright: Copyright 2018 Parity Technologies (UK) Ltd.
 Repository: https://github.com/paritytech/nohash-hasher
+
+## nokhwa 0.10.11
+License: Apache-2.0
+Authors: l1npengtul <l1npengtul@protonmail.com>
+Repository: https://github.com/l1npengtul/nokhwa
+
+## nokhwa-bindings-linux 0.1.4
+License: Apache-2.0
+Repository: https://github.com/l1npengtul/nokhwa
+
+## nokhwa-bindings-macos 0.2.4
+License: Apache-2.0
+Authors: l1npengtul
+Repository: https://github.com/l1npengtul/nokhwa
+
+## nokhwa-bindings-windows 0.4.6
+License: Apache-2.0
+Authors: l1npengtul
+Repository: https://github.com/l1npengtul/nokhwa
+
+## nokhwa-core 0.1.9
+License: Apache-2.0
+Authors: l1npengtul <l1npengtul@protonmail.com>
+Repository: https://github.com/l1npengtul/nokhwa
 
 ## nom 7.1.3
 License: MIT
@@ -2056,6 +2644,12 @@ License: CC0-1.0
 Authors: Félix Saparelli <me@passcod.name>, Daniel Faust <hessijames@gmail.com>, Aron Heinecke <Ox0p54r36@t-online.de>
 Repository: https://github.com/notify-rs/notify.git
 
+## notify-rust 4.19.1
+License: MIT OR Apache-2.0
+Authors: Hendrik Sollich <hendrik@hoodie.de>
+Copyright: Copyright (c) 2017 Hendrik Sollich
+Repository: https://github.com/hoodie/notify-rust
+
 ## notify-types 2.3.1
 License: MIT OR Apache-2.0
 Authors: Daniel Faust <hessijames@gmail.com>
@@ -2067,11 +2661,29 @@ License: Apache-2.0 OR MIT
 Authors: MSxDOS <melcodos@gmail.com>
 Repository: https://github.com/MSxDOS/ntapi
 
+## num 0.4.3
+License: MIT OR Apache-2.0
+Authors: The Rust Project Developers
+Copyright: Copyright (c) 2014 The Rust Project Developers
+Repository: https://github.com/rust-num/num
+
 ## num-bigint 0.4.8
 License: MIT OR Apache-2.0
 Authors: The Rust Project Developers
 Copyright: Copyright (c) 2014 The Rust Project Developers
 Repository: https://github.com/rust-num/num-bigint
+
+## num-bigint-dig 0.9.1
+License: MIT/Apache-2.0
+Authors: dignifiedquire <dignifiedquire@gmail.com>, The Rust Project Developers
+Copyright: Copyright (c) 2014 The Rust Project Developers
+Repository: https://github.com/dignifiedquire/num-bigint
+
+## num-complex 0.4.6
+License: MIT OR Apache-2.0
+Authors: The Rust Project Developers
+Copyright: Copyright (c) 2014 The Rust Project Developers
+Repository: https://github.com/rust-num/num-complex
 
 ## num-conv 0.2.2
 License: MIT OR Apache-2.0
@@ -2091,6 +2703,12 @@ Authors: The Rust Project Developers
 Copyright: Copyright (c) 2014 The Rust Project Developers
 Repository: https://github.com/rust-num/num-integer
 
+## num-iter 0.1.46
+License: MIT OR Apache-2.0
+Authors: The Rust Project Developers
+Copyright: Copyright (c) 2014 The Rust Project Developers
+Repository: https://github.com/rust-num/num-iter
+
 ## num-rational 0.4.2
 License: MIT OR Apache-2.0
 Authors: The Rust Project Developers
@@ -2108,6 +2726,12 @@ License: MIT OR Apache-2.0
 Authors: Sean McArthur <sean@seanmonstar.com>
 Copyright: Copyright (c) 2015-2025 Sean McArthur
 Repository: https://github.com/seanmonstar/num_cpus
+
+## objc 0.2.7
+License: MIT
+Authors: Steven Sheldon
+Copyright: Copyright (c) Steven Sheldon
+Repository: http://github.com/SSheldon/rust-objc
 
 ## objc-sys 0.3.5
 License: MIT
@@ -2213,6 +2837,10 @@ Repository: https://github.com/madsmtm/objc2
 License: Zlib OR Apache-2.0 OR MIT
 Repository: https://github.com/madsmtm/objc2
 
+## objc2-ui-kit 0.3.2
+License: Zlib OR Apache-2.0 OR MIT
+Repository: https://github.com/madsmtm/objc2
+
 ## objc2-uniform-type-identifiers 0.3.2
 License: Zlib OR Apache-2.0 OR MIT
 Repository: https://github.com/madsmtm/objc2
@@ -2220,6 +2848,11 @@ Repository: https://github.com/madsmtm/objc2
 ## objc2-user-notifications 0.3.2
 License: Zlib OR Apache-2.0 OR MIT
 Repository: https://github.com/madsmtm/objc2
+
+## objc_exception 0.1.2
+License: MIT
+Authors: Steven Sheldon
+Repository: http://github.com/SSheldon/rust-objc-exception
 
 ## object 0.40.0
 License: Apache-2.0 OR MIT
@@ -2231,6 +2864,41 @@ License: MIT OR Apache-2.0
 Authors: Aleksey Kladov <aleksey.kladov@gmail.com>
 Repository: https://github.com/matklad/once_cell
 
+## oo7 0.7.3
+License: MIT
+Authors: Bilal Elmoussaoui, Sophie Herold, Maximiliano Sandoval
+Copyright: Copyright (c) 2022 Bilal Elmoussaoui, Sophie Herold, Maximiliano Sandoval, Dhanuka Warusadura
+Repository: https://github.com/linux-credentials/oo7
+
+## open 5.4.5
+License: MIT
+Authors: Sebastian Thiel <byronimo@gmail.com>
+Copyright: Copyright © `2015` `Sebastian Thiel`
+Repository: https://github.com/Byron/open-rs
+
+## openssl 0.10.83
+License: Apache-2.0
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright 2011-2017 Google Inc.
+Repository: https://github.com/rust-openssl/rust-openssl
+
+## openssl-macros 0.1.2
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2022 Steven Fackler
+Repository: https://github.com/rust-openssl/rust-openssl
+
+## openssl-probe 0.2.2
+License: MIT OR Apache-2.0
+Authors: Alex Crichton <alex@alexcrichton.com>
+Copyright: Copyright (c) 2014 Alex Crichton
+Repository: https://github.com/rustls/openssl-probe
+
+## openssl-sys 0.9.119
+License: MIT
+Authors: Alex Crichton <alex@alexcrichton.com>, Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2014 Alex Crichton
+Repository: https://github.com/rust-openssl/rust-openssl
+
 ## option-ext 0.2.0
 License: MPL-2.0
 Authors: Simon Ochsenreither <simon@ochsenreither.de>
@@ -2241,6 +2909,11 @@ License: MIT
 Authors: Jonathan Reem <jonathan.reem@gmail.com>, Matt Brubeck <mbrubeck@limpet.net>
 Copyright: Copyright (c) 2015 Jonathan Reem
 Repository: https://github.com/reem/rust-ordered-float
+
+## ordered-stream 0.2.1
+License: MIT OR Apache-2.0
+Authors: Daniel De Graaf <code@danieldg.net>, Zeeshan Ali Khan <zeenix@z-gala.xyz>
+Repository: https://github.com/z-galaxy/ordered-stream
 
 ## parking 2.2.1
 License: Apache-2.0 OR MIT
@@ -2280,6 +2953,11 @@ License: MIT OR Apache-2.0
 Authors: Aditya Kumar <git@adityais.dev>, David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/as1100k/pastey
 
+## pastey 0.2.3
+License: MIT OR Apache-2.0
+Authors: Aditya Kumar <git@adityais.dev>, David Tolnay <dtolnay@gmail.com>
+Repository: https://github.com/as1100k/pastey
+
 ## pathfinder_geometry 0.5.1
 License: MIT/Apache-2.0
 Authors: Patrick Walton <pcwalton@mimiga.net>
@@ -2290,6 +2968,18 @@ License: MIT OR Apache-2.0
 Authors: Patrick Walton <pcwalton@mimiga.net>
 Repository: https://github.com/servo/pathfinder
 
+## pbkdf2 0.13.0
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2017 Artyom Pavlov; Copyright (c) 2018-2023 The RustCrypto Project Developers
+Repository: https://github.com/RustCrypto/password-hashes
+
+## peeking_take_while 0.1.2
+License: Apache-2.0/MIT
+Authors: Nick Fitzgerald <fitzgen@gmail.com>
+Copyright: Copyright (c) 2015 The Rust Project Developers
+Repository: https://github.com/fitzgen/peeking_take_while
+
 ## percent-encoding 2.3.2
 License: MIT OR Apache-2.0
 Authors: The rust-url developers
@@ -2297,6 +2987,18 @@ Copyright: Copyright (c) 2013-2025 The rust-url developers
 Repository: https://github.com/servo/rust-url/
 
 ## phf 0.11.3
+License: MIT
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+Repository: https://github.com/rust-phf/rust-phf
+
+## phf 0.13.1
+License: MIT
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+Repository: https://github.com/rust-phf/rust-phf
+
+## phf 0.14.0
 License: MIT
 Authors: Steven Fackler <sfackler@gmail.com>
 Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
@@ -2314,7 +3016,43 @@ Authors: Steven Fackler <sfackler@gmail.com>
 Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 Repository: https://github.com/rust-phf/rust-phf
 
+## phf_generator 0.13.1
+License: MIT
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+Repository: https://github.com/rust-phf/rust-phf
+
+## phf_generator 0.14.0
+License: MIT
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+Repository: https://github.com/rust-phf/rust-phf
+
+## phf_macros 0.13.1
+License: MIT
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+Repository: https://github.com/rust-phf/rust-phf
+
+## phf_macros 0.14.0
+License: MIT
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+Repository: https://github.com/rust-phf/rust-phf
+
 ## phf_shared 0.11.3
+License: MIT
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+Repository: https://github.com/rust-phf/rust-phf
+
+## phf_shared 0.13.1
+License: MIT
+Authors: Steven Fackler <sfackler@gmail.com>
+Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
+Repository: https://github.com/rust-phf/rust-phf
+
+## phf_shared 0.14.0
 License: MIT
 Authors: Steven Fackler <sfackler@gmail.com>
 Copyright: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
@@ -2400,6 +3138,14 @@ License: MIT/Apache-2.0
 Copyright: Copyright (c) 2017 The GeoRust Project Developers
 Repository: https://github.com/georust/polyline
 
+## portable-atomic 1.15.0
+License: Apache-2.0 OR MIT
+Repository: https://github.com/taiki-e/portable-atomic
+
+## portable-atomic-util 0.2.8
+License: Apache-2.0 OR MIT
+Repository: https://github.com/taiki-e/portable-atomic-util
+
 ## potential_utf 0.1.6
 License: Unicode-3.0
 Authors: The ICU4X Project Developers
@@ -2429,6 +3175,11 @@ License: MIT OR Apache-2.0
 Authors: Embark <opensource@embark-studios.com>, Gray Olson <gray@grayolson.com
 Copyright: Copyright (c) 2019 Embark Studios
 Repository: https://github.com/EmbarkStudios/presser
+
+## prettyplease 0.2.37
+License: MIT OR Apache-2.0
+Authors: David Tolnay <dtolnay@gmail.com>
+Repository: https://github.com/dtolnay/prettyplease
 
 ## proc-macro-crate 3.5.0
 License: MIT OR Apache-2.0
@@ -2468,6 +3219,11 @@ Authors: Paul Colomiets <paul@colomiets.name>, Colin Kiegel <kiegel@gmx.de>
 Copyright: Copyright (c) 2015 The quick-error Developers
 Repository: http://github.com/tailhook/quick-error
 
+## quick-xml 0.41.0
+License: MIT
+Copyright: Copyright (c) 2016 Johann Tuffe
+Repository: https://github.com/tafia/quick-xml
+
 ## quinn 0.11.12
 License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2018 The quinn Developers
@@ -2487,6 +3243,14 @@ Repository: https://github.com/quinn-rs/quinn
 License: MIT OR Apache-2.0
 Authors: David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/dtolnay/quote
+
+## r-efi 5.3.0
+License: MIT OR Apache-2.0 OR LGPL-2.1-or-later
+Repository: https://github.com/r-efi/r-efi
+
+## r-efi 7.2.0
+License: MIT OR Apache-2.0 OR LGPL-2.1-or-later
+Repository: https://github.com/r-efi/r-efi
 
 ## rand 0.10.5
 License: MIT OR Apache-2.0
@@ -2595,6 +3359,24 @@ Repository: https://github.com/googlefonts/fontations
 License: MIT OR Apache-2.0
 Copyright: Copyright 2019 Fontations Developers; Copyright (c) 2019 Fontations Developers
 Repository: https://github.com/googlefonts/fontations
+
+## redox_syscall 0.5.18
+License: MIT
+Authors: Jeremy Soller <jackpot51@gmail.com>
+Copyright: Copyright (c) 2017 Redox OS Developers
+Repository: https://gitlab.redox-os.org/redox-os/syscall
+
+## redox_users 0.4.6
+License: MIT
+Authors: Jose Narvaez <goyox86@gmail.com>, Wesley Hershberger <mggmugginsmc@gmail.com>
+Copyright: Copyright (c) 2017 Jose Narvaez
+Repository: https://gitlab.redox-os.org/redox-os/users
+
+## redox_users 0.5.3
+License: MIT
+Authors: Jose Narvaez <goyox86@gmail.com>, Wesley Hershberger <mggmugginsmc@gmail.com>
+Copyright: Copyright (c) 2017 Jose Narvaez
+Repository: https://gitlab.redox-os.org/redox-os/users
 
 ## ref-cast 1.0.27
 License: MIT OR Apache-2.0
@@ -2775,6 +3557,10 @@ License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2022 1Password
 Repository: https://github.com/rustls/rustls-platform-verifier
 
+## rustls-platform-verifier-android 0.2.0
+License: MIT OR Apache-2.0
+Repository: https://github.com/rustls/rustls-platform-verifier
+
 ## rustls-webpki 0.103.17
 License: ISC
 Copyright: Copyright 2015 Brian Smith.
@@ -2819,6 +3605,12 @@ License: MIT
 Authors: Graham Esau <gesau@hotmail.co.uk>
 Copyright: Copyright (c) 2019 Graham Esau
 Repository: https://github.com/GREsau/schemars
+
+## scoped-tls 1.0.1
+License: MIT/Apache-2.0
+Authors: Alex Crichton <alex@alexcrichton.com>
+Copyright: Copyright (c) 2014 Alex Crichton
+Repository: https://github.com/alexcrichton/scoped-tls
 
 ## scopeguard 1.2.0
 License: MIT OR Apache-2.0
@@ -2881,6 +3673,11 @@ Authors: Ingvar Stepanyan <me@rreverser.com>
 Copyright: Copyright (c) 2019 Cloudflare, Inc.
 Repository: https://github.com/RReverser/serde-wasm-bindgen
 
+## serde_bytes 0.11.19
+License: MIT OR Apache-2.0
+Authors: David Tolnay <dtolnay@gmail.com>
+Repository: https://github.com/serde-rs/bytes
+
 ## serde_core 1.0.230
 License: MIT OR Apache-2.0
 Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
@@ -2938,6 +3735,12 @@ Authors: Jonas Bushart
 Copyright: Copyright (c) 2015
 Repository: https://github.com/jonasbb/serde_with/
 
+## sha1 0.11.0
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2016-2026 The RustCrypto Project Developers; Copyright (c) 2016 Artyom Pavlov; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2006-2009 Graydon Hoare
+Repository: https://github.com/RustCrypto/hashes
+
 ## sha1_smol 1.0.1
 License: BSD-3-Clause
 Authors: Armin Ronacher <armin.ronacher@active-4.com>
@@ -2962,6 +3765,12 @@ Authors: Vladimir Matveev <vmatveev@citrine.cc>, Ian Jackson <iwj@torproject.org
 Copyright: Copyright (c) 2016 Vladimir Matveev
 Repository: https://gitlab.com/ijackson/rust-shellexpand
 
+## shlex 1.3.0
+License: MIT OR Apache-2.0
+Authors: comex <comexk@gmail.com>, Fenhl <fenhl@fenhl.net>, Adrian Taylor <adetaylor@chromium.org>, Alex Touchet <alextouchet@outlook.com>, Daniel Parks <dp+git@oxidized.org>, Garrett Berg <googberg@gmail.com>
+Copyright: Copyright 2015 Nicholas Allegra (comex).; Copyright (c) 2015 Nicholas Allegra (comex).
+Repository: https://github.com/comex/rust-shlex
+
 ## shlex 2.0.1
 License: MIT OR Apache-2.0
 Authors: comex <comexk@gmail.com>, Fenhl <fenhl@fenhl.net>, Adrian Taylor <adetaylor@chromium.org>, Alex Touchet <alextouchet@outlook.com>, Daniel Parks <dp+git@oxidized.org>, Garrett Berg <googberg@gmail.com>
@@ -2985,6 +3794,11 @@ License: MIT
 Authors: Marvin Countryman <me@maar.vin>
 Copyright: Copyright (c) [2021] [Marvin Countryman]
 Repository: https://github.com/mcountryman/simd-adler32
+
+## simd_cesu8 1.2.1
+License: Apache-2.0 OR MIT
+Authors: Sean C. Roach <me@seancroach.dev>
+Repository: https://github.com/seancroach/simd_cesu8
 
 ## simd_helpers 0.1.1
 License: MIT
@@ -3232,6 +4046,12 @@ Authors: Caleb Zulawski <caleb.zulawski@gmail.com>
 Copyright: Copyright 2022 Caleb Zulawski
 Repository: https://github.com/calebzulawski/target-features
 
+## tauri-winrt-notification 0.8.1
+License: MIT OR Apache-2.0
+Authors: allenbenz, Tauri Programme within The Commons Conservancy
+Copyright: Copyright (c) 2017 - Present Tauri Apps Contributors
+Repository: https://github.com/tauri-apps/winrt-notification
+
 ## tempfile 3.27.0
 License: MIT OR Apache-2.0
 Authors: Steven Allen <steven@stebalien.com>, The Rust Project Developers, Ashley Mannix <ashleymannix@live.com.au>, Jason White <me@jasonwhite.io>
@@ -3255,7 +4075,17 @@ License: MIT
 Copyright: Copyright (c) 2016 Martin Geisler
 Repository: https://github.com/mgeisler/textwrap
 
+## thiserror 1.0.69
+License: MIT OR Apache-2.0
+Authors: David Tolnay <dtolnay@gmail.com>
+Repository: https://github.com/dtolnay/thiserror
+
 ## thiserror 2.0.23
+License: MIT OR Apache-2.0
+Authors: David Tolnay <dtolnay@gmail.com>
+Repository: https://github.com/dtolnay/thiserror
+
+## thiserror-impl 1.0.69
 License: MIT OR Apache-2.0
 Authors: David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/dtolnay/thiserror
@@ -3288,6 +4118,10 @@ License: MIT OR Apache-2.0
 Authors: Jacob Pratt <open-source@jhpratt.dev>, Time contributors
 Copyright: Copyright (c) Jacob Pratt et al.
 Repository: https://github.com/time-rs/time
+
+## tiny-keccak 2.0.2
+License: CC0-1.0
+Authors: debris <marek.kotewicz@gmail.com>
 
 ## tiny-skia 0.11.4
 License: BSD-3-Clause
@@ -3347,6 +4181,12 @@ Repository: https://github.com/tokio-rs/tls
 License: MIT OR Apache-2.0
 Copyright: Copyright 2017 quininer kel; Copyright (c) 2017 quininer kel
 Repository: https://github.com/rustls/tokio-rustls
+
+## tokio-tungstenite 0.30.0
+License: MIT
+Authors: Daniel Abramov <dabramov@snapview.de>, Alexey Galakhov <agalakhov@snapview.de>
+Copyright: Copyright (c) 2017 Daniel Abramov; Copyright (c) 2017 Alexey Galakhov
+Repository: https://github.com/snapview/tokio-tungstenite
 
 ## tokio-util 0.7.20
 License: MIT
@@ -3485,10 +4325,22 @@ Authors: Caleb Maclennan <caleb@alerque.com>, Laurenz Stampfl <laurenz.stampfl@g
 Copyright: Copyright (c) 2018 Yevhenii Reizner
 Repository: https://github.com/harfbuzz/ttf-parser
 
+## tungstenite 0.30.0
+License: MIT OR Apache-2.0
+Authors: Alexey Galakhov, Daniel Abramov
+Copyright: Copyright (c) 2017 Alexey Galakhov; Copyright (c) 2016 Jason Housley
+Repository: https://github.com/snapview/tungstenite-rs
+
 ## typenum 1.20.1
 License: MIT OR Apache-2.0
 Copyright: Copyright 2014 Paho Lurie-Gregg; Copyright (c) 2014 Paho Lurie-Gregg
 Repository: https://github.com/paholg/typenum
+
+## uds_windows 1.2.1
+License: MIT
+Authors: Azure IoT Edge Devs, Harald Hoyer <harald@redhat.com>
+Copyright: Copyright (c) Microsoft Corporation. All rights reserved.
+Repository: https://github.com/haraldh/rust_uds_windows
 
 ## unicase 2.10.0
 License: MIT OR Apache-2.0
@@ -3518,6 +4370,12 @@ Repository: https://github.com/dtolnay/unicode-ident
 License: Apache-2.0
 Authors: Axel Forsman <axelsfor@gmail.com>
 Repository: https://github.com/axelf4/unicode-linebreak
+
+## unicode-properties 0.1.3
+License: MIT/Apache-2.0
+Authors: Charles Lew <crlf0710@gmail.com>, Manish Goregaokar <manishsmail@gmail.com>
+Copyright: Copyright (c) 2015 The Rust Project Developers
+Repository: https://github.com/unicode-rs/unicode-properties
 
 ## unicode-script 0.5.9
 License: MIT OR Apache-2.0
@@ -3621,6 +4479,21 @@ License: Apache-2.0 OR MIT
 Copyright: Copyright (c) 2014 The Rust Project Developers; Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
 Repository: https://github.com/uuid-rs/uuid
 
+## uuid-rng-internal 1.30.0
+License: Apache-2.0 OR MIT
+Authors: uuid-rs contributors
+Repository: https://github.com/uuid-rs/uuid
+
+## v4l 0.14.0
+License: MIT
+Authors: Christopher N. Hesse <raymanfx@gmail.com>
+Copyright: Copyright (c) 2020 Christopher N. Hesse.
+Repository: https://github.com/raymanfx/libv4l-rs
+
+## v4l2-sys-mit 0.3.0
+License: MIT
+Authors: Christopher N. Hesse <raymanfx@gmail.com>
+
 ## v_frame 0.3.9
 License: BSD-2-Clause
 Authors: Luca Barbato <lu_zero@gentoo.org>
@@ -3631,6 +4504,12 @@ Repository: https://github.com/rust-av/v_frame
 License: 0BSD
 Authors: Leon Davis <hey@leon.ski>
 Repository: https://git.sr.ht/~leonskij/varint
+
+## vcpkg 0.2.15
+License: MIT/Apache-2.0
+Authors: Jim McGrath <jimmc2@gmail.com>
+Copyright: Copyright (c) 2017 Jim McGrath
+Repository: https://github.com/mcgoo/vcpkg-rs
 
 ## version_check 0.9.5
 License: MIT/Apache-2.0
@@ -3667,25 +4546,28 @@ Authors: Sean McArthur <sean@seanmonstar.com>
 Copyright: Copyright (c) 2018-2019 Sean McArthur
 Repository: https://github.com/seanmonstar/want
 
+## wasi 0.11.1+wasi-snapshot-preview1
+License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+Authors: The Cranelift Project Developers
+Repository: https://github.com/bytecodealliance/wasi
+
+## wasip2 1.0.4+wasi-0.2.12
+License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+Repository: https://github.com/bytecodealliance/wasi-rs
+
 ## wasm-bindgen 0.2.127
 License: MIT OR Apache-2.0
 Authors: The wasm-bindgen Developers
 Copyright: Copyright (c) 2014 Alex Crichton
 Repository: https://github.com/wasm-bindgen/wasm-bindgen
 
-## wasm-bindgen 0.2.130
+## wasm-bindgen-futures 0.4.77
 License: MIT OR Apache-2.0
 Authors: The wasm-bindgen Developers
 Copyright: Copyright (c) 2014 Alex Crichton
-Repository: https://github.com/wasm-bindgen/wasm-bindgen
+Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/futures
 
 ## wasm-bindgen-macro 0.2.127
-License: MIT OR Apache-2.0
-Authors: The wasm-bindgen Developers
-Copyright: Copyright (c) 2014 Alex Crichton
-Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro
-
-## wasm-bindgen-macro 0.2.130
 License: MIT OR Apache-2.0
 Authors: The wasm-bindgen Developers
 Copyright: Copyright (c) 2014 Alex Crichton
@@ -3697,23 +4579,63 @@ Authors: The wasm-bindgen Developers
 Copyright: Copyright (c) 2014 Alex Crichton
 Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro-support
 
-## wasm-bindgen-macro-support 0.2.130
-License: MIT OR Apache-2.0
-Authors: The wasm-bindgen Developers
-Copyright: Copyright (c) 2014 Alex Crichton
-Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support
-
 ## wasm-bindgen-shared 0.2.127
 License: MIT OR Apache-2.0
 Authors: The wasm-bindgen Developers
 Copyright: Copyright (c) 2014 Alex Crichton
 Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared
 
-## wasm-bindgen-shared 0.2.130
+## wasm-streams 0.4.2
 License: MIT OR Apache-2.0
-Authors: The wasm-bindgen Developers
-Copyright: Copyright (c) 2014 Alex Crichton
-Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared
+Authors: Mattias Buelens <mattias@buelens.com>
+Repository: https://github.com/MattiasBuelens/wasm-streams/
+
+## wasm_thread 0.3.3
+License: Apache-2.0 OR MIT
+Authors: Jurgis Balciunas <chemicstry@gmail.com>
+Repository: https://github.com/chemicstry/wasm_thread
+
+## wayland-backend 0.3.17
+License: MIT
+Authors: Elinor Berger <elinor@safaradeg.net>
+Copyright: Copyright (c) 2015 Elinor Berger
+Repository: https://github.com/smithay/wayland-rs
+
+## wayland-client 0.31.15
+License: MIT
+Authors: Elinor Berger <elinor@safaradeg.net>
+Copyright: Copyright (c) 2015 Elinor Berger
+Repository: https://github.com/smithay/wayland-rs
+
+## wayland-cursor 0.31.14
+License: MIT
+Authors: Elinor Berger <elinor@safaradeg.net>
+Copyright: Copyright (c) 2015 Elinor Berger
+Repository: https://github.com/smithay/wayland-rs
+
+## wayland-protocols 0.32.13
+License: MIT
+Authors: Elinor Berger <elinor@safaradeg.net>
+Copyright: Copyright (c) 2015 Elinor Berger
+Repository: https://github.com/smithay/wayland-rs
+
+## wayland-protocols-plasma 0.3.12
+License: MIT
+Authors: Elinor Berger <elinor@safaradeg.net>
+Copyright: Copyright (c) 2015 Elinor Berger
+Repository: https://github.com/smithay/wayland-rs
+
+## wayland-protocols-wlr 0.3.12
+License: MIT
+Authors: Elinor Berger <elinor@safaradeg.net>
+Copyright: Copyright (c) 2015 Elinor Berger
+Repository: https://github.com/smithay/wayland-rs
+
+## wayland-scanner 0.31.11
+License: MIT
+Authors: Elinor Berger <elinor@safaradeg.net>
+Copyright: Copyright (c) 2015 Elinor Berger
+Repository: https://github.com/smithay/wayland-rs
 
 ## wayland-sys 0.31.11
 License: MIT
@@ -3721,10 +4643,20 @@ Authors: Elinor Berger <elinor@safaradeg.net>
 Copyright: Copyright (c) 2015 Elinor Berger
 Repository: https://github.com/smithay/wayland-rs
 
+## web-sys 0.3.104
+License: MIT OR Apache-2.0
+Authors: The wasm-bindgen Developers
+Copyright: Copyright (c) 2014 Alex Crichton
+Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys
+
 ## web-time 1.1.0
 License: MIT OR Apache-2.0
 Copyright: Copyright 2023 dAxpeDDa; Copyright (c) 2023 dAxpeDDa
 Repository: https://github.com/daxpedda/web-time
+
+## webpki-root-certs 1.0.12
+License: CDLA-Permissive-2.0
+Repository: https://github.com/rustls/webpki-roots
 
 ## webpki-roots 1.0.12
 License: CDLA-Permissive-2.0
@@ -3748,16 +4680,63 @@ Authors: gfx-rs developers
 Copyright: Copyright (c) 2025 The gfx-rs developers
 Repository: https://github.com/gfx-rs/wgpu
 
+## wgpu 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
 ## wgpu-core 30.0.2
 License: MIT OR Apache-2.0
 Authors: gfx-rs developers
 Copyright: Copyright (c) 2025 The gfx-rs developers
 Repository: https://github.com/gfx-rs/wgpu
 
+## wgpu-core 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
 ## wgpu-core-deps-apple 30.0.2
 License: MIT OR Apache-2.0
 Authors: gfx-rs developers
 Copyright: Copyright (c) 2025 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## wgpu-core-deps-apple 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## wgpu-core-deps-emscripten 30.0.2
+License: MIT OR Apache-2.0
+Authors: gfx-rs developers
+Copyright: Copyright (c) 2025 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## wgpu-core-deps-emscripten 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## wgpu-core-deps-linux-android-bsd 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## wgpu-core-deps-wasm 30.0.2
+License: MIT OR Apache-2.0
+Authors: gfx-rs developers
+Copyright: Copyright (c) 2025 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## wgpu-core-deps-wasm 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## wgpu-core-deps-windows 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
 Repository: https://github.com/gfx-rs/wgpu
 
 ## wgpu-core-deps-windows-linux-android 30.0.2
@@ -3772,10 +4751,25 @@ Authors: gfx-rs developers
 Copyright: Copyright (c) 2025 The gfx-rs developers
 Repository: https://github.com/gfx-rs/wgpu
 
+## wgpu-hal 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
 ## wgpu-naga-bridge 30.0.2
 License: MIT OR Apache-2.0
 Authors: gfx-rs developers
 Copyright: Copyright (c) 2025 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## wgpu-naga-bridge 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## wgpu-sync 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
 Repository: https://github.com/gfx-rs/wgpu
 
 ## wgpu-types 30.0.2
@@ -3783,6 +4777,17 @@ License: MIT OR Apache-2.0
 Authors: gfx-rs developers
 Copyright: Copyright (c) 2025 The gfx-rs developers
 Repository: https://github.com/gfx-rs/wgpu
+
+## wgpu-types 31.0.1
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2026 The gfx-rs developers
+Repository: https://github.com/gfx-rs/wgpu
+
+## which 4.4.2
+License: MIT
+Authors: Harry Fei <tiziyuanfang@gmail.com>
+Copyright: Copyright (c) 2015 fangyuanziti
+Repository: https://github.com/harryfei/which-rs.git
 
 ## which 8.0.7
 License: MIT
@@ -3796,11 +4801,21 @@ Authors: Peter Atashian <retep998@gmail.com>
 Copyright: Copyright (c) 2015-2018 The winapi-rs Developers
 Repository: https://github.com/retep998/winapi-rs
 
+## winapi-i686-pc-windows-gnu 0.4.0
+License: MIT/Apache-2.0
+Authors: Peter Atashian <retep998@gmail.com>
+Repository: https://github.com/retep998/winapi-rs
+
 ## winapi-util 0.1.11
 License: Unlicense OR MIT
 Authors: Andrew Gallant <jamslam@gmail.com>
 Copyright: Copyright (c) 2017 Andrew Gallant
 Repository: https://github.com/BurntSushi/winapi-util
+
+## winapi-x86_64-pc-windows-gnu 0.4.0
+License: MIT/Apache-2.0
+Authors: Peter Atashian <retep998@gmail.com>
+Repository: https://github.com/retep998/winapi-rs
 
 ## windows 0.57.0
 License: MIT OR Apache-2.0
@@ -3875,6 +4890,11 @@ License: MIT OR Apache-2.0
 Authors: Microsoft
 Repository: https://github.com/microsoft/windows-rs
 
+## windows-link 0.100.0
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
 ## windows-link 0.101.0
 License: MIT OR Apache-2.0
 Repository: https://github.com/microsoft/windows-rs
@@ -3922,6 +4942,12 @@ Repository: https://github.com/microsoft/windows-rs
 License: MIT OR Apache-2.0
 Repository: https://github.com/microsoft/windows-rs
 
+## windows-sys 0.48.0
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
 ## windows-sys 0.52.0
 License: MIT OR Apache-2.0
 Authors: Microsoft
@@ -3930,6 +4956,12 @@ Repository: https://github.com/microsoft/windows-rs
 
 ## windows-sys 0.61.2
 License: MIT OR Apache-2.0
+Repository: https://github.com/microsoft/windows-rs
+
+## windows-targets 0.48.5
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
 Repository: https://github.com/microsoft/windows-rs
 
 ## windows-targets 0.52.6
@@ -3944,6 +4976,95 @@ Repository: https://github.com/microsoft/windows-rs
 
 ## windows-threading 0.2.1
 License: MIT OR Apache-2.0
+Repository: https://github.com/microsoft/windows-rs
+
+## windows-version 0.1.7
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_aarch64_gnullvm 0.48.5
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_aarch64_gnullvm 0.52.6
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_aarch64_msvc 0.48.5
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_aarch64_msvc 0.52.6
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_i686_gnu 0.48.5
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_i686_gnu 0.52.6
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_i686_gnullvm 0.52.6
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_i686_msvc 0.48.5
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_i686_msvc 0.52.6
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_x86_64_gnu 0.48.5
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_x86_64_gnu 0.52.6
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_x86_64_gnullvm 0.48.5
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_x86_64_gnullvm 0.52.6
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
+Repository: https://github.com/microsoft/windows-rs
+
+## windows_x86_64_msvc 0.48.5
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Copyright: Copyright (c) Microsoft Corporation.
 Repository: https://github.com/microsoft/windows-rs
 
 ## windows_x86_64_msvc 0.52.6
@@ -3965,11 +5086,69 @@ Authors: Igor Shaula <gentoo90@gmail.com>
 Copyright: Copyright (c) 2015 Igor Shaula
 Repository: https://github.com/gentoo90/winreg-rs
 
+## wio 0.2.2
+License: MIT/Apache-2.0
+Authors: Peter Atashian <retep998@gmail.com>
+Copyright: Copyright (c) 2015 The winapi-rs Developers
+Repository: https://github.com/retep998/wio-rs
+
+## wit-bindgen 0.57.1
+License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
+Authors: Alex Crichton <alex@alexcrichton.com>
+Repository: https://github.com/bytecodealliance/wit-bindgen
+
 ## writeable 0.6.4
 License: Unicode-3.0
 Authors: The ICU4X Project Developers
 Copyright: Copyright © 2020-2024 Unicode, Inc.
 Repository: https://github.com/unicode-org/icu4x
+
+## x11 2.21.0
+License: MIT
+Authors: daggerbot <daggerbot@gmail.com>, Erle Pereira <erle@erlepereira.com>, AltF02 <contact@altf2.dev>
+Repository: https://github.com/AltF02/x11-rs.git
+
+## x11rb 0.13.2
+License: MIT OR Apache-2.0
+Authors: Uli Schlachter <psychon@znc.in>, Eduardo Sánchez Muñoz <eduardosm-dev@e64.io>, notgull <jtnunley01@gmail.com>
+Copyright: Copyright 2019 x11rb Contributers
+Repository: https://github.com/psychon/x11rb
+
+## x11rb-protocol 0.13.2
+License: MIT OR Apache-2.0
+Authors: Uli Schlachter <psychon@znc.in>, Eduardo Sánchez Muñoz <eduardosm-dev@e64.io>, notgull <jtnunley01@gmail.com>
+Copyright: Copyright 2019 x11rb Contributers
+Repository: https://github.com/psychon/x11rb
+
+## xcb 1.7.1
+License: MIT
+Authors: Remi Thebault <remi.thebault@gmail.com>
+Copyright: Copyright (c) 2013 James Miller <james@aatch.net>; Copyright (c) 2016-2023 Rémi Thebault <@rtbo> and many others
+Repository: https://github.com/rust-x-bindings/rust-xcb
+
+## xcursor 0.3.12
+License: MIT
+Authors: Samuele Esposito
+Copyright: Copyright (c) 2020 Samuele Esposito
+Repository: https://github.com/esposm03/xcursor-rs
+
+## xkbcommon 0.8.0
+License: MIT
+Authors: Remi THEBAULT <remi.thebault@gmail.com>
+Copyright: Copyright (c) 2016 Remi Thebault <remi.thebault@gmail.com>
+Repository: https://github.com/rust-x-bindings/xkbcommon-rs
+
+## xkbcommon 0.9.0
+License: MIT
+Authors: Remi THEBAULT <remi.thebault@gmail.com>
+Copyright: Copyright (c) 2016 Remi Thebault <remi.thebault@gmail.com>
+Repository: https://github.com/rust-x-bindings/xkbcommon-rs
+
+## xkeysym 0.2.1
+License: MIT OR Apache-2.0 OR Zlib
+Authors: John Nunley <jtnunley01@gmail.com>
+Copyright: Copyright 2022-2023 John Nunley; Copyright (c) 2022-2023 John Nunley
+Repository: https://github.com/notgull/xkeysym
 
 ## xml-rs 0.8.29
 License: MIT
@@ -4006,6 +5185,12 @@ Authors: Chad Brokaw <cbrokaw@gmail.com>
 Copyright: Copyright (c) 2020 Chad Brokaw
 Repository: https://github.com/dfrg/yazi
 
+## yeslogic-fontconfig-sys 6.0.2
+License: MIT
+Authors: Austin Bonander <austin.bonander@gmail.com>, The Servo Project Developers, YesLogic Pty. Ltd. <info@yeslogic.com>
+Copyright: Copyright 2019 YesLogic Pty. Ltd.; Copyright 2016 Manuel Reinhardt; Copyright 2014 Austin Bonander; Copyright 2013 The Servo Project Developers.
+Repository: https://github.com/yeslogic/fontconfig-rs
+
 ## yoke 0.8.4
 License: Unicode-3.0
 Authors: Manish Goregaokar <manishsmail@gmail.com>
@@ -4017,6 +5202,64 @@ License: Unicode-3.0
 Authors: Manish Goregaokar <manishsmail@gmail.com>
 Copyright: Copyright © 2020-2024 Unicode, Inc.
 Repository: https://github.com/unicode-org/icu4x
+
+## zbus 5.19.0
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+Repository: https://github.com/z-galaxy/zbus/
+
+## zbus 6.8.0
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+Repository: https://github.com/z-galaxy/zbus/
+
+## zbus-lockstep 0.5.2
+License: MIT
+Authors: Luuk van der Duim <luukvanderduim@gmail.com>, Tait Hoyem<tait@tait.tech>
+Repository: https://github.com/luukvanderduim/zbus-lockstep
+
+## zbus-lockstep-macros 0.5.2
+License: MIT
+Authors: Luuk van der Duim <luukvanderduim@gmail.com>
+Repository: https://github.com/luukvanderduim/zbus-lockstep
+
+## zbus_macros 5.19.0
+License: MIT
+Authors: Marc-André Lureau <marcandre.lureau@redhat.com>, Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+Repository: https://github.com/z-galaxy/zbus/
+
+## zbus_macros 6.8.0
+License: MIT
+Authors: Marc-André Lureau <marcandre.lureau@redhat.com>, Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+Repository: https://github.com/z-galaxy/zbus/
+
+## zbus_names 4.3.5
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+Repository: https://github.com/z-galaxy/zbus/
+
+## zbus_utils 6.2.0
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>, turbocooler <turbocooler@cocaine.ninja>
+Copyright: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+Repository: https://github.com/z-galaxy/zbus/
+
+## zbus_xml 5.2.1
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+Repository: https://github.com/z-galaxy/zbus/
+
+## zcheapstr 1.4.0
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
+Repository: https://github.com/z-galaxy/zcheapstr/
 
 ## zed-font-kit 0.14.1-zed
 License: MIT OR Apache-2.0
@@ -4033,6 +5276,22 @@ License: MIT
 Authors: Siddharth <siddharth99c@gmail.com>, Pranav <pranav2000joglekar@gmail.com>
 Copyright: Copyright (c) 2024 Siddharth Jha
 Repository: https://github.com/helmerapp/scap
+
+## zed-xim 0.3.0
+License: MIT
+Authors: Riey <creeper844@gmail.com>
+Copyright: Copyright (c) 2020 Riey
+Repository: https://github.com/Riey/xim-rs
+
+## zed-xim-ctext 0.3.0
+License: MIT
+Authors: Riey <creeper844@gmail.com>
+Repository: https://github.com/Riey/xim-rs
+
+## zed-xim-parser 0.3.0
+License: MIT
+Authors: Riey <creeper844@gmail.com>
+Repository: https://github.com/Riey/xim-rs
 
 ## zeno 0.3.3
 License: Apache-2.0 OR MIT
@@ -4092,6 +5351,18 @@ Authors: Manish Goregaokar <manishsmail@gmail.com>
 Copyright: Copyright © 2020-2024 Unicode, Inc.
 Repository: https://github.com/unicode-org/icu4x
 
+## zgvariant 2.0.0
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2026 Zeeshan Ali Khan & zgvariant contributors
+Repository: https://github.com/z-galaxy/zgvariant/
+
+## zgvariant_derive 2.0.0
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2026 Zeeshan Ali Khan & zgvariant contributors
+Repository: https://github.com/z-galaxy/zgvariant/
+
 ## zlib-rs 0.6.10
 License: Zlib
 Repository: https://github.com/trifectatechfoundation/zlib-rs
@@ -4100,6 +5371,24 @@ Repository: https://github.com/trifectatechfoundation/zlib-rs
 License: MIT
 Authors: David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/dtolnay/zmij
+
+## zocket 0.2.1
+License: MIT
+Authors: Zeeshan Ali Khan <zeenix@gmail.com>
+Copyright: Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors
+Repository: https://github.com/z-galaxy/zocket
+
+## zoter 0.3.0
+License: MIT
+Authors: Zeeshan Ali Khan <zeenix@gmail.com>
+Copyright: Copyright (c) 2026 Zeeshan Ali Khan & zoter contributors
+Repository: https://github.com/z-galaxy/zoter
+
+## zruntime 0.2.5
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors; Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
+Repository: https://github.com/z-galaxy/zruntime
 
 ## zstd 0.13.6
 License: BSD-3-Clause
@@ -4146,3 +5435,21 @@ License: MIT OR Apache-2.0 OR Zlib
 Authors: caleb <etemesicaleb@gmail.com>
 Copyright: Copyright (c) zune-image developers
 Repository: https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
+
+## zvariant 5.15.1
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+Repository: https://github.com/z-galaxy/zbus/
+
+## zvariant_derive 5.15.1
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>
+Copyright: Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+Repository: https://github.com/z-galaxy/zbus/
+
+## zvariant_utils 4.2.0
+License: MIT
+Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>, turbocooler <turbocooler@cocaine.ninja>
+Repository: https://github.com/z-galaxy/zbus/
+

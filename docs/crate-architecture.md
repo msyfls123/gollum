@@ -1,6 +1,6 @@
 # Gollum crate 拆分建议
 
-> 当前进度：已完成 Workspace 化（阶段 1）和 `gollum-core` / `gollum-storage` / `gollum-auth` / `gollum-location` 提取（阶段 2、3）；已完成 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom M0（协议 DTO、HTTP/WS 客户端与 `RoomSession` 信令）。`gollum-p2p`、`gollum-transfer`、`gollum-media` 尚未实现，不在代码库中预创建空 crate。
+> 当前进度：已完成 Workspace 化（阶段 1）和 `gollum-core` / `gollum-storage` / `gollum-auth` / `gollum-location` 提取（阶段 2、3）；已完成 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom M0（协议 DTO、HTTP/WS 客户端与 `RoomSession` 信令），以及 `gollum-media` 的媒体 M1（帧类型、preview 管线、Nokhwa 摄像头采集与本地预览）。`gollum-p2p`、`gollum-transfer` 尚未实现，不在代码库中预创建空 crate。
 
 ## 目标
 
@@ -70,7 +70,7 @@ apps/desktop
 gollum-auth      -> gollum-core, gollum-storage
 gollum-location  -> gollum-core, gollum-storage
 gollum-p2p       -> gollum-core
-gollum-media     -> gollum-core
+gollum-media     -> （无内部依赖；`native-camera` feature 可选启用 nokhwa 与 image）
 gollum-transfer  -> gollum-core, gollum-p2p
 gollum-room-protocol -> （无内部依赖）
 gollum-call      -> gollum-auth, gollum-room-protocol（M0 现状；媒体阶段再接入 gollum-media）
