@@ -1,0 +1,6 @@
+{
+  "type": "media-state",
+  "from": "user_456",
+  "camera": true,
+  "microphone": false
+}

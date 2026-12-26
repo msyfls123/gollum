@@ -1,0 +1,22 @@
+{
+  "type": "admin-changed",
+  "adminUserId": "user_789",
+  "participants": [
+    {
+      "userId": "user_123",
+      "email": "bob@example.com",
+      "role": "member",
+      "joinOrder": 1,
+      "joinedAt": "2026-12-23T01:00:00.000Z",
+      "online": true
+    },
+    {
+      "userId": "user_789",
+      "email": "carol@example.com",
+      "role": "admin",
+      "joinOrder": 3,
+      "joinedAt": "2026-12-23T01:02:00.000Z",
+      "online": true
+    }
+  ]
+}

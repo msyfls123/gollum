@@ -1,0 +1,16 @@
+{
+  "room": {
+    "id": "Ab3xK9mQ2pLz",
+    "name": "晚饭后随便聊聊",
+    "maxParticipants": 4,
+    "hasPassword": true,
+    "createdBy": "user_123",
+    "creatorEmail": "bob@example.com",
+    "adminUserId": "user_123",
+    "status": "active",
+    "createdAt": "2026-12-23T01:00:00.000Z",
+    "updatedAt": "2026-12-23T01:00:00.000Z",
+    "closedAt": null,
+    "participantCount": 1
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "participant-left",
+  "userId": "user_456",
+  "reason": "timeout",
+  "newAdminUserId": "user_123"
+}

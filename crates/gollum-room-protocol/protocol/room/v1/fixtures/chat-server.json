@@ -1,0 +1,10 @@
+{
+  "type": "chat",
+  "message": {
+    "id": "uuid",
+    "fromUserId": "user_456",
+    "fromEmail": "alice@example.com",
+    "text": "大家好",
+    "sentAt": "2026-12-23T01:00:00.000Z"
+  }
+}

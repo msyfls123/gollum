@@ -1,0 +1,12 @@
+{
+  "type": "signal",
+  "from": "user_456",
+  "data": {
+    "kind": "ice-candidate",
+    "candidate": {
+      "candidate": "candidate:1 1 udp 2122260223 192.168.1.10 54321 typ host",
+      "sdpMid": "0",
+      "sdpMLineIndex": 0
+    }
+  }
+}

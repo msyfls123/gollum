@@ -1,0 +1,447 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dashboard.ebichu.cc/schemas/room-protocol-v1.json",
+  "title": "CallRoom protocol v1",
+  "description": "Canonical JSON contract for CallRoom HTTP APIs and WebSocket messages. Shared by dashboard (TypeScript) and native clients (Rust). Field names are camelCase; timestamps are ISO-8601 UTC strings.",
+  "anyOf": [
+    { "$ref": "#/$defs/JoinRequest" },
+    { "$ref": "#/$defs/JoinResponse" },
+    { "$ref": "#/$defs/JoinError" },
+    { "$ref": "#/$defs/CreateRoomRequest" },
+    { "$ref": "#/$defs/CreateRoomResponse" },
+    { "$ref": "#/$defs/RoomListResponse" },
+    { "$ref": "#/$defs/TurnCredentials" },
+    { "$ref": "#/$defs/ClientMessage" },
+    { "$ref": "#/$defs/ServerMessage" }
+  ],
+  "$defs": {
+    "RoomStatus": {
+      "type": "string",
+      "enum": ["active", "closed"]
+    },
+    "RoomRole": {
+      "type": "string",
+      "enum": ["admin", "member"]
+    },
+    "CloseReason": {
+      "type": "string",
+      "enum": ["admin-closed", "empty", "expired"]
+    },
+    "LeaveReason": {
+      "type": "string",
+      "enum": ["left", "timeout", "kicked"]
+    },
+    "RoomSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "maxParticipants",
+        "hasPassword",
+        "createdBy",
+        "creatorEmail",
+        "adminUserId",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "closedAt",
+        "participantCount"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "maxParticipants": { "type": "integer", "minimum": 2, "maximum": 4 },
+        "hasPassword": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "creatorEmail": { "type": ["string", "null"] },
+        "adminUserId": { "type": "string" },
+        "status": { "$ref": "#/$defs/RoomStatus" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "closedAt": { "type": ["string", "null"] },
+        "participantCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "RoomParticipant": {
+      "type": "object",
+      "required": ["userId", "email", "role", "joinOrder", "joinedAt"],
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "$ref": "#/$defs/RoomRole" },
+        "joinOrder": { "type": "integer", "minimum": 1 },
+        "joinedAt": { "type": "string" }
+      }
+    },
+    "ParticipantPresence": {
+      "allOf": [
+        { "$ref": "#/$defs/RoomParticipant" },
+        {
+          "type": "object",
+          "required": ["online"],
+          "properties": {
+            "online": { "type": "boolean" }
+          }
+        }
+      ]
+    },
+    "ChatMessage": {
+      "type": "object",
+      "required": ["id", "fromUserId", "fromEmail", "text", "sentAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "fromUserId": { "type": "string" },
+        "fromEmail": { "type": "string" },
+        "text": { "type": "string" },
+        "sentAt": { "type": "string" }
+      }
+    },
+    "QualityPolicy": {
+      "type": "object",
+      "required": [
+        "mode",
+        "maxResolution",
+        "reason",
+        "relayCount",
+        "maxParticipants"
+      ],
+      "properties": {
+        "mode": { "type": "string", "enum": ["adaptive", "forced"] },
+        "maxResolution": { "type": "string", "enum": ["720p", "480p"] },
+        "reason": { "type": "string", "enum": ["turn-threshold", "default"] },
+        "relayCount": { "type": "integer", "minimum": 0 },
+        "maxParticipants": { "type": "integer", "minimum": 2, "maximum": 4 }
+      }
+    },
+    "IceServer": {
+      "type": "object",
+      "required": ["urls", "username", "credential"],
+      "properties": {
+        "urls": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "username": { "type": "string" },
+        "credential": { "type": "string" }
+      }
+    },
+    "TurnCredentials": {
+      "type": "object",
+      "required": ["username", "credential", "ttl", "expiresAt", "iceServers"],
+      "properties": {
+        "username": { "type": "string" },
+        "credential": { "type": "string" },
+        "ttl": { "type": "integer", "minimum": 1 },
+        "expiresAt": { "type": "integer" },
+        "iceServers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/IceServer" }
+        }
+      }
+    },
+    "JoinRequest": {
+      "type": "object",
+      "properties": {
+        "password": { "type": "string" }
+      }
+    },
+    "JoinResponse": {
+      "type": "object",
+      "required": ["room", "participant", "participants"],
+      "properties": {
+        "room": { "$ref": "#/$defs/RoomSummary" },
+        "participant": { "$ref": "#/$defs/RoomParticipant" },
+        "participants": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RoomParticipant" }
+        }
+      }
+    },
+    "JoinError": {
+      "type": "object",
+      "required": ["code", "error"],
+      "properties": {
+        "code": { "type": "string" },
+        "error": { "type": "string" }
+      }
+    },
+    "CreateRoomRequest": {
+      "type": "object",
+      "required": ["name", "maxParticipants"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "maxParticipants": { "type": "integer", "minimum": 2, "maximum": 4 },
+        "password": { "type": ["string", "null"] }
+      }
+    },
+    "CreateRoomResponse": {
+      "type": "object",
+      "required": ["room"],
+      "properties": {
+        "room": { "$ref": "#/$defs/RoomSummary" }
+      }
+    },
+    "RoomListResponse": {
+      "type": "object",
+      "required": ["rooms"],
+      "properties": {
+        "rooms": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RoomSummary" }
+        }
+      }
+    },
+    "IceCandidateInit": {
+      "type": "object",
+      "required": ["candidate"],
+      "properties": {
+        "candidate": { "type": "string" },
+        "sdpMid": { "type": ["string", "null"] },
+        "sdpMLineIndex": { "type": ["integer", "null"] },
+        "usernameFragment": { "type": ["string", "null"] }
+      }
+    },
+    "OfferSignal": {
+      "type": "object",
+      "required": ["kind", "sdp"],
+      "properties": {
+        "kind": { "const": "offer" },
+        "sdp": { "type": "string" }
+      }
+    },
+    "AnswerSignal": {
+      "type": "object",
+      "required": ["kind", "sdp"],
+      "properties": {
+        "kind": { "const": "answer" },
+        "sdp": { "type": "string" }
+      }
+    },
+    "IceCandidateSignal": {
+      "type": "object",
+      "required": ["kind", "candidate"],
+      "properties": {
+        "kind": { "const": "ice-candidate" },
+        "candidate": { "$ref": "#/$defs/IceCandidateInit" }
+      }
+    },
+    "SignalData": {
+      "oneOf": [
+        { "$ref": "#/$defs/OfferSignal" },
+        { "$ref": "#/$defs/AnswerSignal" },
+        { "$ref": "#/$defs/IceCandidateSignal" }
+      ]
+    },
+    "SignalMessage": {
+      "type": "object",
+      "required": ["type", "from", "data"],
+      "properties": {
+        "type": { "const": "signal" },
+        "from": { "type": "string" },
+        "data": { "$ref": "#/$defs/SignalData" }
+      }
+    },
+    "SignalClientMessage": {
+      "type": "object",
+      "required": ["type", "to", "data"],
+      "properties": {
+        "type": { "const": "signal" },
+        "to": { "type": "string" },
+        "data": { "$ref": "#/$defs/SignalData" }
+      }
+    },
+    "ChatClientMessage": {
+      "type": "object",
+      "required": ["type", "text"],
+      "properties": {
+        "type": { "const": "chat" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      }
+    },
+    "MediaStateClientMessage": {
+      "type": "object",
+      "required": ["type", "camera", "microphone"],
+      "properties": {
+        "type": { "const": "media-state" },
+        "camera": { "type": "boolean" },
+        "microphone": { "type": "boolean" }
+      }
+    },
+    "RelayStateClientMessage": {
+      "type": "object",
+      "required": ["type", "relay"],
+      "properties": {
+        "type": { "const": "relay-state" },
+        "relay": { "type": "boolean" }
+      }
+    },
+    "SetAdminClientMessage": {
+      "type": "object",
+      "required": ["type", "userId"],
+      "properties": {
+        "type": { "const": "set-admin" },
+        "userId": { "type": "string" }
+      }
+    },
+    "CloseRoomClientMessage": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "close-room" }
+      }
+    },
+    "LeaveClientMessage": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "leave" }
+      }
+    },
+    "PingClientMessage": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "ping" },
+        "ts": { "type": ["number", "null"] }
+      }
+    },
+    "ClientMessage": {
+      "oneOf": [
+        { "$ref": "#/$defs/SignalClientMessage" },
+        { "$ref": "#/$defs/ChatClientMessage" },
+        { "$ref": "#/$defs/MediaStateClientMessage" },
+        { "$ref": "#/$defs/RelayStateClientMessage" },
+        { "$ref": "#/$defs/SetAdminClientMessage" },
+        { "$ref": "#/$defs/CloseRoomClientMessage" },
+        { "$ref": "#/$defs/LeaveClientMessage" },
+        { "$ref": "#/$defs/PingClientMessage" }
+      ]
+    },
+    "RoomStateMessage": {
+      "type": "object",
+      "required": [
+        "type",
+        "room",
+        "self",
+        "participants",
+        "recentMessages"
+      ],
+      "properties": {
+        "type": { "const": "room-state" },
+        "room": { "$ref": "#/$defs/RoomSummary" },
+        "self": { "$ref": "#/$defs/ParticipantPresence" },
+        "participants": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ParticipantPresence" }
+        },
+        "recentMessages": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChatMessage" }
+        }
+      }
+    },
+    "ParticipantJoinedMessage": {
+      "type": "object",
+      "required": ["type", "participant"],
+      "properties": {
+        "type": { "const": "participant-joined" },
+        "participant": { "$ref": "#/$defs/ParticipantPresence" }
+      }
+    },
+    "ParticipantLeftMessage": {
+      "type": "object",
+      "required": ["type", "userId", "reason"],
+      "properties": {
+        "type": { "const": "participant-left" },
+        "userId": { "type": "string" },
+        "reason": { "$ref": "#/$defs/LeaveReason" },
+        "newAdminUserId": { "type": "string" }
+      }
+    },
+    "AdminChangedMessage": {
+      "type": "object",
+      "required": ["type", "adminUserId", "participants"],
+      "properties": {
+        "type": { "const": "admin-changed" },
+        "adminUserId": { "type": "string" },
+        "participants": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ParticipantPresence" }
+        }
+      }
+    },
+    "ChatMessageEnvelope": {
+      "type": "object",
+      "required": ["type", "message"],
+      "properties": {
+        "type": { "const": "chat" },
+        "message": { "$ref": "#/$defs/ChatMessage" }
+      }
+    },
+    "MediaStateMessage": {
+      "type": "object",
+      "required": ["type", "from", "camera", "microphone"],
+      "properties": {
+        "type": { "const": "media-state" },
+        "from": { "type": "string" },
+        "camera": { "type": "boolean" },
+        "microphone": { "type": "boolean" }
+      }
+    },
+    "RoomClosedMessage": {
+      "type": "object",
+      "required": ["type", "reason", "closedBy", "closedAt"],
+      "properties": {
+        "type": { "const": "room-closed" },
+        "reason": { "$ref": "#/$defs/CloseReason" },
+        "closedBy": { "type": ["string", "null"] },
+        "closedAt": { "type": "string" }
+      }
+    },
+    "QualityPolicyMessage": {
+      "allOf": [
+        { "$ref": "#/$defs/QualityPolicy" },
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "quality-policy" }
+          }
+        }
+      ]
+    },
+    "ErrorMessage": {
+      "type": "object",
+      "required": ["type", "code", "message"],
+      "properties": {
+        "type": { "const": "error" },
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "PongMessage": {
+      "type": "object",
+      "required": ["type", "ts"],
+      "properties": {
+        "type": { "const": "pong" },
+        "ts": { "type": ["number", "null"] }
+      }
+    },
+    "ServerMessage": {
+      "oneOf": [
+        { "$ref": "#/$defs/RoomStateMessage" },
+        { "$ref": "#/$defs/ParticipantJoinedMessage" },
+        { "$ref": "#/$defs/ParticipantLeftMessage" },
+        { "$ref": "#/$defs/AdminChangedMessage" },
+        { "$ref": "#/$defs/SignalMessage" },
+        { "$ref": "#/$defs/ChatMessageEnvelope" },
+        { "$ref": "#/$defs/MediaStateMessage" },
+        { "$ref": "#/$defs/RoomClosedMessage" },
+        { "$ref": "#/$defs/QualityPolicyMessage" },
+        { "$ref": "#/$defs/ErrorMessage" },
+        { "$ref": "#/$defs/PongMessage" }
+      ]
+    }
+  }
+}

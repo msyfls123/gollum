@@ -1,0 +1,8 @@
+{
+  "type": "quality-policy",
+  "mode": "forced",
+  "maxResolution": "480p",
+  "reason": "turn-threshold",
+  "relayCount": 3,
+  "maxParticipants": 4
+}

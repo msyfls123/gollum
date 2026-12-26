@@ -1,6 +1,6 @@
 # Gollum crate 拆分建议
 
-> 当前进度：已完成 Workspace 化（阶段 1）和 `gollum-core` / `gollum-storage` / `gollum-auth` / `gollum-location` 提取（阶段 2、3）。`gollum-p2p`、`gollum-transfer`、`gollum-media`、`gollum-call` 尚未实现，不在代码库中预创建空 crate。
+> 当前进度：已完成 Workspace 化（阶段 1）和 `gollum-core` / `gollum-storage` / `gollum-auth` / `gollum-location` 提取（阶段 2、3）；已完成 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom M0（协议 DTO、HTTP/WS 客户端与 `RoomSession` 信令）。`gollum-p2p`、`gollum-transfer`、`gollum-media` 尚未实现，不在代码库中预创建空 crate。
 
 ## 目标
 
@@ -28,6 +28,7 @@ gollum/
 │   ├── gollum-p2p/
 │   ├── gollum-transfer/
 │   ├── gollum-media/
+│   ├── gollum-room-protocol/
 │   └── gollum-call/
 └── vendor/
     └── gpui-pre/
@@ -47,6 +48,7 @@ gollum/
 | `gollum-p2p` | Iroh Endpoint、Peer、连接、Relay、协议适配 | 否 |
 | `gollum-transfer` | 文件元数据、分块、校验、断点续传 | 否 |
 | `gollum-media` | 摄像头/麦克风采集、帧类型、编解码、媒体管线 | 否 |
+| `gollum-room-protocol` | CallRoom v1 协议 DTO、消息解析与 fixtures 契约测试 | 否 |
 | `gollum-call` | 通话状态、参与者、信令协调、媒体会话生命周期 | 否 |
 | `apps/desktop` | GPUI UI、应用生命周期、组合各服务 | 是 |
 
@@ -70,7 +72,8 @@ gollum-location  -> gollum-core, gollum-storage
 gollum-p2p       -> gollum-core
 gollum-media     -> gollum-core
 gollum-transfer  -> gollum-core, gollum-p2p
-gollum-call      -> gollum-core, gollum-p2p, gollum-media
+gollum-room-protocol -> （无内部依赖）
+gollum-call      -> gollum-auth, gollum-room-protocol（M0 现状；媒体阶段再接入 gollum-media）
 ```
 
 避免反向依赖：`gollum-p2p` 不应依赖 `gollum-call`；`gollum-media` 不应知道 Iroh；业务 crate 不应依赖 GPUI。
@@ -129,7 +132,7 @@ gollum-p2p/src/
 - 媒体轨道启停；
 - 网络重连与会话恢复。
 
-`gollum-call` 协调 `gollum-p2p` 与 `gollum-media`，但不实现底层采集或传输。
+`gollum-call` 协调信令会话，并在媒体阶段接入 `gollum-media`（以及后续可能替换为 WebRTC 的传输/媒体适配），但不实现底层采集或传输。当前 M0 已实现 CallRoom HTTP/WS、`RoomSession` actor 与重连状态机，协议 DTO 独立在 `gollum-room-protocol`。
 
 ## 传输协议提示
 

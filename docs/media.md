@@ -1,0 +1,839 @@
+# 媒体与视频通话设计（Media / CallRoom）
+
+> 状态：M0 已实现（`gollum-room-protocol` 与 `gollum-call` 的 CallRoom HTTP/WS + `RoomSession` 信令，含假 HTTP/WS 集成测试），其余里程碑仍为规划中。本文档规划 gollum 与 Web 端 CallRoom 对齐的视频通话能力、媒体管线、信令接入、GPUI 集成和分阶段验收方案。`gollum-media` 尚未创建；后续实现时按本方案逐步落地，并同步更新 `docs/crate-architecture.md` 与 `AGENTS.md`。
+
+## 1. 目标与范围
+
+### 1.1 目标
+
+- 在 gollum 桌面端中，通过现有 ebichu 账号 session 加入 Web 端已有的 CallRoom，与浏览器端互通音视频、聊天和成员状态。
+- 复用 Web 端现有 Cloudflare Worker + Durable Object + WebRTC mesh 协议，**不修改服务端协议，不另造 SDP / Offer / Answer / ICE JSON Schema**。
+- 建立可替换、可测试的本地媒体链路：
+
+  ```text
+  Nokhwa / Screen Capture -> VideoFrame -> Processing -> Encoder
+    -> WebRTC Track -> ICE/DTLS-SRTP -> Browser
+
+  VideoFrame -> latest-frame preview channel -> GPUI
+  Browser -> WebRTC remote track -> Decoder -> VideoFrame -> GPUI
+  ```
+
+- 摄像头/麦克风采集与 PeerConnection 解耦：本地预览、多 Peer 发送和未来录制可以共享同一采集源。
+- 媒体采集、编解码、WebRTC 和房间会话逻辑保持 GPUI-free，便于单独测试和避免无关重编译。
+- 所有用户可见文本使用英文；UI 使用 `gpui-kit` 组件和主题 token。
+- 第一版面向 macOS 和 Windows；Linux 作为后续平台按同一接口扩展。
+
+### 1.2 非目标（规划期内不做）
+
+- 不自研 RTP、SRTP、ICE、DTLS、拥塞控制或 jitter buffer 协议栈。
+- 不把 iroh P2P 和 WebRTC 统一成一个泛化 `Transport::send(bytes)`；WebRTC 承载实时音视频，iroh 承载文件/应用数据（沿用 starter ADR-003）。
+- 不把 GPUI 类型、`MapView`、纹理句柄、iroh 对象放入 `gollum-media` 领域类型。
+- 不把摄像头物理设备的生命周期绑定到单个 `PeerConnection`。
+- 不实现服务器媒体转发/录制；CallRoom 仍是 2–4 人 full mesh，TURN 只做加密包中继。
+- 第一版不做 SFU、Simulcast/SVC、硬件编码、屏幕共享、虚拟背景、自定义昵称/头像上传。
+- 第一版不引入 Google libwebrtc C++ FFI 或 GStreamer 运行时作为主媒体栈；保留在媒体适配器后作为后续备选。
+- 不实现 CallRoom 密码重置的桌面端接口：Web 端 `room.resetPassword` 目前是 Astro Action，Rust 侧暂不假设存在对应 REST API；后续如需要由服务端补充 HTTP API 后再接入。
+
+## 2. 关键架构决策（沿用 starter ADR）
+
+| ADR | 决策 | 对 gollum 的约束 |
+| --- | --- | --- |
+| ADR-001 | 采集独立于 PeerConnection | `MediaService` 持有采集源；Peer 只挂载/移除轨道，不拥有摄像头 |
+| ADR-002 | 预览与编码队列分离 | 预览用 latest-frame `watch`，编码用有界 `mpsc`；UI 卡顿不会阻塞编码，网络拥塞不会积压预览旧帧 |
+| ADR-003 | WebRTC 与 iroh 分离 | 视频通话走 WebRTC/RTP；未来 iroh 仅用于 P2P 文件/应用数据 |
+| ADR-004 | 复用现有 JSON Schema | 使用 CallRoom protocol v1 DTO，不再引入第二套信令 schema |
+| ADR-005 | 先跑通单向视频 | 首个垂直切片是 `Nokhwa -> VideoFrame -> VP8 -> TrackLocalStaticSample -> WebRTC -> Browser` |
+| ADR-006 | 房间会话由 actor 串行化 | `RoomSession` 独占 WebSocket 和 PeerConnection 集合；GPUI 通过命令/事件通道交互，不直接持有底层对象 |
+| ADR-007 | 第一版单个活动通话 | 进程级 `CallService`/`MediaService` 管理设备租约；多窗口/多账号同时通话留到后续，避免摄像头抢占和复杂资源竞争 |
+| ADR-008 | 首版媒体引擎与 codec 确定 | 使用 `webrtc` crate（webrtc-rs）0.21.5 + VP8（libvpx）+ Opus（libopus）；H.264/VP9/AV1 与 Google libwebrtc FFI 暂不进入第一版 |
+
+## 3. 与 Web CallRoom 对齐的契约基线
+
+### 3.1 参考来源
+
+Web 端契约以 dashboard 仓库中的以下文档和 schema 为准：
+
+- `docs/room/README.md`：CallRoom 产品需求、架构、房间规则、媒体策略
+- `docs/room/signaling-protocol.md`：WebSocket 消息与关闭码
+- `docs/room/rust-client-integration.md`：Rust 客户端接入方案
+- `docs/room/protocol/v1/room-protocol.schema.json` 与 `fixtures/*.json`：规范 JSON schema 与样例
+- `docs/room/implementation-audit.md`：文档与实现差异、已知限制
+
+gollum 侧应把这套 schema 和 fixtures 作为契约测试输入（复制/快照到仓库内，不依赖本地 sibling 仓库路径）。starter 的 `examples/browser-peer/README.md` 提供浏览器侧最小协商示例；其中 `sendSignal(...)` 与示例 `type` 只是映射示意，实际字段以 CallRoom schema 为准，不要用示例替代既有协议。
+
+### 3.2 服务端端点与环境
+
+| 能力 | HTTP API | 说明 |
+| --- | --- | --- |
+| 房间列表 | `GET /api/rooms` | 返回 `{ rooms: RoomSummary[] }` |
+| 创建房间 | `POST /api/rooms` | 请求体 `CreateRoomRequest`，返回 `{ room }` |
+| 加入房间 | `POST /api/rooms/:id/join` | 请求体 `{}` 或 `{ "password": "..." }`，返回 `JoinResponse` |
+| WebSocket 信令 | `GET /api/rooms/:id/ws`（Upgrade） | 建立实时信令连接 |
+| TURN 凭据 | `GET /api/turn-credentials` | 返回 4 小时有效期的 `TurnCredentials` |
+
+- 生产环境统一使用 `https://dashboard.ebichu.cc` 与 `wss://dashboard.ebichu.cc`。
+- gollum 默认只配置生产域名；不要新增 `localhost` 开发端点 fallback。测试或调试通过可注入的 base URL 指向本地假服务器或 staging，自动化测试不得访问真实 `dashboard.ebichu.cc`。
+- 房间 id 来自房间列表或用户输入；密码只保存在内存中，不写入 `settings.json`、日志或崩溃报告。
+- 房间上限 4 人（`maxParticipants` 2–4），full mesh，每个客户端最多与 3 个其他成员建立 `PeerConnection`。
+
+房间创建输入限制（与 dashboard `ROOM_LIMITS` 对齐）：
+
+- 房间名：去除首尾空白后 1–50 字符
+- `maxParticipants`：2–4（创建者算 1 人）
+- 密码：可选，非空时 4–64 字符
+- 房间名、人数和密码错误映射到英文 UI 校验提示
+
+### 3.3 鉴权与会话
+
+- 复用 `gollum-auth` 已持久化的 ebichu session cookie：`__Secure-ebichu_session`。
+- HTTP 请求与 WebSocket 握手都在对应 dashboard host 上携带完整 `Cookie` header；WebSocket 不能依赖浏览器同源行为，必须在客户端请求构造时显式注入。
+- 401 表示会话失效：通过 gollum 现有登录/账号机制提示重新登录，不把 token 放入 URL query。
+- 禁止把 ebichu cookie 发送给 TURN 服务器、STUN 服务器、`ipinfo.io` 或其他第三方域名；媒体 crate 只接收 ICE server 配置，不接触 cookie。
+- 日志和错误提示中不得包含 cookie、session token、房间密码、完整 SDP 或任何 TURN shared secret。
+
+### 3.4 协议数据约定
+
+- 字段统一 camelCase；时间使用 ISO-8601 UTC 字符串；顶层消息通过 `type` 区分。
+- 顶层消息推荐先反序列化为“`type` + 原始 payload”再分发；遇到未知 `type` 只记录日志并忽略，不中断 WebSocket。
+- `room-state.self` 映射到 Rust 时需 `#[serde(rename = "self")] pub self_: ParticipantPresence` 或等价处理，避免 Rust 关键字。
+- `signal.data.kind` 区分 `offer` / `answer` / `ice-candidate`。
+- `IceCandidateInit` 的 `sdpMid`、`sdpMLineIndex`、`usernameFragment` 可为 `null` 或缺失。
+- `participant-left.newAdminUserId` 可缺失。
+- 聊天文本最大 2000 字符；服务端频率限制约每秒 5 条；单条 WebSocket 消息上限 32KB。
+- 服务端不发送 `end-of-candidates`，客户端按 trickle ICE + 连接状态判断，不依赖该事件。
+- 服务端当前只回显 `ping` 为 `pong`，不启用心跳超时 `4008`；Rust 可用 `ping` 记录 RTT，但断线处理仍以 WebSocket close + 15 秒服务端宽限为准。
+- 协议 DTO 与 fixtures 契约测试已提取为独立 `gollum-room-protocol` crate（随 M0 落地），schema 与 fixtures 固定在 `crates/gollum-room-protocol/protocol/room/`。
+
+### 3.5 消息清单与客户端职责
+
+客户端 -> 服务端：
+
+| 消息 | 发送时机 | 处理要求 |
+| --- | --- | --- |
+| `signal` | 发起/应答协商、ICE candidate 产生 | `offer`/`answer` 带 `sdp`；`ice-candidate` 带 `candidate`；只发送给指定 `to` |
+| `chat` | 用户发送文本 | 本地先校验 trim、非空、≤2000 字符 |
+| `media-state` | 本地媒体就绪、摄像头/麦克风开关变化 | 初始媒体就绪后也发送一次；members 加入/`room-state` 时同步 |
+| `relay-state` | 当前选中 candidate pair 是否走 TURN 发生变化 | 仅在状态变化时发送；基于所有已连接 Peer 汇总 |
+| `leave` | 用户主动离开 | 发送后等待短暂确认再关闭 WebSocket/本地媒体 |
+| `set-admin` | 管理员转移管理员 | 只有管理员可操作；失败展示 `error` |
+| `close-room` | 管理员关闭房间 | 只有管理员可操作；收到 `room-closed` 后停止重连和媒体 |
+| `ping` | 可选 | 用于 RTT 统计；不依赖服务端心跳超时 |
+
+服务端 -> 客户端：
+
+| 消息 | 处理要求 |
+| --- | --- |
+| `room-state` | 重置房间、成员在线列表、自己身份和最近聊天（最近 100 条）；**不主动向在线成员发 offer**；清理不在线的旧 Peer |
+| `participant-joined` | **已有成员立即向新成员发起 offer**；关闭旧 Peer（若有）后新建 Peer 并加入本地轨道或 recvonly transceiver |
+| `participant-left` | 关闭对应 Peer，清理解码器/渲染状态；若带 `newAdminUserId` 更新管理员 |
+| `admin-changed` | 更新管理员和完整成员列表 |
+| `signal` | 按 `from` 路由到对应 Peer；忽略自己或房间外消息 |
+| `chat` | 用 `message.id` 去重；本地保留最近 200 条 |
+| `media-state` | 更新对应成员摄像头/麦克风占用 UI 状态 |
+| `room-closed` | 停止重连、关闭全部 Peer、停止本地媒体，展示关闭原因 |
+| `quality-policy` | 应用强制/自适应分辨率策略（见 §5.6） |
+| `error` | 展示 `code`/`message`，不主动断开连接（除非随后 WebSocket 关闭） |
+| `pong` | 可选记录心跳 RTT |
+
+### 3.6 HTTP 与 WebSocket 错误/关闭码
+
+加入房间错误映射：
+
+| HTTP 状态 / code | 处理 |
+| --- | --- |
+| `401 UNAUTHORIZED` | 会话失效，引导重新登录后重试 |
+| `404 ROOM_NOT_FOUND` | 房间不存在 |
+| `409 ROOM_CLOSED` | 房间已关闭 |
+| `409 ROOM_FULL` | 房间人数已满 |
+| `403 PASSWORD_REQUIRED` | 显示密码输入框 |
+| `403 INVALID_PASSWORD` | 提示密码错误，保留输入框 |
+| `400 BAD_REQUEST` / `500 INTERNAL_ERROR` | 展示可重试错误，不泄露服务端细节 |
+
+WebSocket 关闭码：
+
+| 关闭码 | 含义 | 客户端行为 |
+| --- | --- | --- |
+| `1000` | 正常关闭 | 不重连 |
+| `4001` | 房间被管理员关闭 | 不重连，停止媒体 |
+| `4002` | 房间因无人自动关闭 | 不重连，停止媒体 |
+| `4003` | 已离开/被移除 | 不重连，回到房间列表 |
+| `4004` | 身份失效/未授权 | 不重连，要求重新登录 |
+| `4005` | 同一用户新连接替换旧连接 | 不重连，提示已在其他窗口/客户端打开 |
+| 其他/网络异常 | 连接中断 | 指数退避重连：1s、2s、4s、8s、10s 封顶；服务端保留 15 秒 participant 宽限 |
+
+重连成功后：
+
+1. 收到新的 `room-state` 并重置成员/聊天快照；
+2. 其他成员会收到 `participant-joined` 并重新向本端发起 offer；
+3. 本端按新成员接收方逻辑重建/接受 PeerConnection；
+4. 如果本地媒体仍可用，复用已有采集源和轨道，避免重复申请摄像头权限。
+
+## 4. Crate 与模块划分
+
+### 4.1 Starter 到 gollum 的映射
+
+starter 的四个媒体 crate 在当前阶段不直接照搬为四个独立 crate；gollum 已有 `docs/crate-architecture.md` 规划的 `gollum-media` / `gollum-call` 边界，先按模块边界落地，重依赖需要隔离时再拆：
+
+| starter 模块 | 规划落位 | 说明 |
+| --- | --- | --- |
+| `media-core` | `crates/gollum-media/src/core/` | 帧、时间戳、格式、编码配置、错误；无 GPUI/Tokio/WebRTC/Nokhwa 依赖 |
+| `media-pipeline` | `crates/gollum-media/src/pipeline/` | preview latest-frame + encoder bounded queue；可使用 Tokio sync channel |
+| `media-capture-nokhwa` | `crates/gollum-media/src/capture/` | Nokhwa 适配、采集线程、格式转换；按 feature 启用 |
+| `media-webrtc` | `crates/gollum-media/src/webrtc/` | `webrtc` crate 适配；重依赖隔离点 |
+| `call-core` / signaling integration | `crates/gollum-call/` | HTTP/WS、CallRoom 协议 DTO、RoomSession actor、PeerMap、质量策略 |
+| browser-peer 握手说明 | `gollum-call` 测试与联调文档 | 浏览器仍是独立 Web 客户端；Rust 按同一 schema 互通 |
+| GPUI 预览/渲染/通话 UI | `apps/desktop/` | `business` 适配、`views` 页面、`elements` 复用组件 |
+
+规划目录示意（实现时再创建）：
+
+```text
+crates/
+├── gollum-media/
+│   └── src/
+│       ├── lib.rs
+│       ├── core/        # VideoFrame / AudioFrame / Encoded* / PixelFormat / MediaTimestamp
+│       ├── pipeline/    # VideoFanout / latest-frame preview / bounded encoder queue
+│       ├── capture/     # NokhwaCamera、设备枚举、权限、采集线程
+│       ├── codec/       # VP8 / Opus 编解码适配（后续 H.264/VP9/AV1）
+│       ├── audio/       # 采集/播放、jitter buffer、AEC/NS 规划
+│       ├── webrtc/      # webrtc-rs PeerConnection/Track 适配
+│       └── stats.rs     # getStats 分析、RTP 指标
+└── gollum-call/
+    └── src/
+        ├── lib.rs
+        ├── protocol.rs  # CallRoom v1 DTO / serde / fixtures 测试
+        ├── http.rs      # /api/rooms、join、turn-credentials
+        ├── ws.rs        # tokio-tungstenite 握手、重连、关闭码
+        ├── session.rs   # RoomSession actor、命令/事件、房间状态机
+        ├── peer.rs      # PeerMap、offer/answer、glare、ICE 队列、ICE restart
+        ├── quality.rs   # relay-state、quality-policy、自适应分辨率
+        └── model.rs     # UI 可消费的房间/成员/聊天快照
+```
+
+`apps/desktop/src/` 规划新增：
+
+- `business/media.rs`：GPUI `Entity` 包装 `gollum-media` 采集/预览/设备租约
+- `business/call.rs`：GPUI `Entity` 包装 `gollum-call::RoomSession`
+- `views/call.rs`（或 `views/call/`）：房间列表、创建/加入、通话中页面
+- `elements/`：`video_tile`、`volume_meter`、`participant_list` 等可复用元素
+
+### 4.2 依赖方向
+
+```text
+apps/desktop (GPUI)
+  ├── gollum-media (Entity 适配 + 预览渲染)
+  ├── gollum-call
+  │     ├── gollum-media
+  │     ├── gollum-core
+  │     └── session/cookie 注入（复用 gollum-auth 的 SessionCookie 类型）
+  └── gollum-auth / gollum-storage / gollum-location
+
+gollum-media -> (无 GPUI、无 WebRTC 上层业务、无 iroh)
+gollum-call  -> gollum-media, gollum-core；不依赖 GPUI、不直接操作设备
+```
+
+约束：
+
+- `gollum-media` 不依赖 `gpui`、`gpui-kit`、`gollum-auth`、`gollum-call`。
+- `gollum-call` 不依赖 GPUI；不自己创建窗口、不直接调用 `NokhwaCamera`/`cpal` 设备 API，只通过 `gollum-media` 的抽象控制采集/编解码。
+- `webrtc`、`nokhwa` 等重型/平台依赖按 feature 引入，不让整个 workspace 默认启用所有媒体后端。
+- 复用当前 workspace 根 `Cargo.toml`，不要把 starter 根 `Cargo.toml` 或 `patches/Cargo.toml.workspace.patch` 复制覆盖现有项目；当前项目已迁到 virtual workspace + `apps/desktop`。
+- `Cargo.lock` 继续保留在 workspace 根，不为单个 media crate 生成独立 lockfile；引入新依赖后检查 lockfile diff，避免无意升级 GPUI 或其他大依赖。
+- 如果 `webrtc` 编译时间影响普通 UI 迭代，优先保持 `gollum-call` 和 `gollum-media` 独立 crate，必要时再把 `gollum-media` 拆出 `gollum-media-webrtc` 或 `gollum-media-core`。
+- WebRTC / Tokio 运行时需要保持存活：任何 `PeerConnection`、Track、异步任务存在期间，其所属 Tokio runtime 不得先被 drop。
+
+## 5. 媒体管线设计
+
+### 5.1 端到端链路
+
+发送：
+
+```text
+Camera (Nokhwa blocking capture thread)
+  -> CaptureFrame (backend-owned bytes)
+  -> normalize / pixel conversion
+  -> VideoFrame (owned/reusable frame + timestamp + layout)
+  -> fan-out
+       ├── preview latest-frame slot -> GPUI upload/render
+       └── bounded encoder input -> encoder
+                                   -> EncodedVideoFrame
+                                   -> WebRTC Track
+                                   -> RTP packetization
+                                   -> SRTP / ICE selected pair
+                                   -> Browser
+```
+
+接收：
+
+```text
+Browser
+  -> ICE / DTLS-SRTP
+  -> WebRTC remote track (RTP depacketized)
+  -> VP8 decoder (first version)
+  -> VideoFrame
+  -> latest-frame render queue -> GPUI texture/render
+```
+
+### 5.2 类型边界（规划示意）
+
+`gollum-media::core` 只描述媒体数据，不知道来源和目的地；以下为规划中的字段语义，不是已实现代码：
+
+```rust
+pub enum PixelFormat {
+    Rgb24,
+    Bgra32,
+    Nv12,
+    I420,
+    Mjpeg,
+}
+
+pub struct VideoFrame {
+    pub data: Arc<[u8]>,
+    pub width: u32,
+    pub height: u32,
+    pub format: PixelFormat,
+    pub timestamp: MediaTimestamp,
+}
+
+pub struct MediaTimestamp {
+    /// 单调时钟 ticks，不是 wall-clock 时间。
+    pub pts: u64,
+    pub time_base_num: u32,
+    pub time_base_den: u32,
+}
+
+pub struct EncodedVideoFrame {
+    /// 一个编码 access unit / codec frame，不是 RTP packet。
+    pub data: Arc<[u8]>,
+    pub codec: VideoCodec,
+    pub timestamp: MediaTimestamp,
+    pub keyframe: bool,
+}
+```
+
+约定：
+
+- `VideoFrame` 不直接持有 `nokhwa::Buffer`、GPUI image handle 或 WebRTC `Sample`。
+- starter 的 owned-buffer 模型是首个垂直切片的简化形态；进入零拷贝/硬件路径后，演进为带 plane offset/stride 和 buffer pool 的 frame storage，避免每帧分配与复制。
+- 校验宽高非零、时间基非零、数据非空。
+- 音频独立建模（`AudioFrame`、`EncodedAudioFrame`、采样率、声道、20ms 帧时长等），不要把 PCM 塞进视频帧队列。
+- UI 层看到的媒体数据也应通过不透明帧句柄/快照传递，避免 GPUI 类型进入 `gollum-media`。
+
+### 5.3 队列拓扑与背压
+
+Preview 与 Encoder 不共用同一个队列：
+
+- **Preview**：`watch::Sender<Option<VideoFrame>>`，消费者只取最新帧；UI 慢了就覆盖旧帧，不累积历史帧。
+- **Encoder**：有界 `mpsc`，初始容量建议 2–3 帧（30fps 时 3 帧约 100ms 延迟预算）；满载时按实时策略丢弃（starter 默认 `DropIncoming`，也可评估丢旧帧），不能无限积压。
+- **Audio**：单独有界 ring buffer/channel，按音频时钟连续消费；不使用“最新帧覆盖”语义。
+- 采集线程不等待 UI 或网络；下游拥塞必须有明确丢帧策略和统计（capture FPS、encode FPS、dropped frames）。
+- 队列容量是延迟预算，不是越大越好；实现后通过编码耗时和目标延迟测量调整。
+
+### 5.4 摄像头与屏幕采集
+
+- 使用 `nokhwa`（starter 参考版本 `0.10.11`，集成时按官方文档和锁文件重新验证）作为摄像头适配器之一；平台后端：macOS AVFoundation、Windows Media Foundation、Linux V4L2/GStreamer。
+- 采集适配器放在独立模块/crate，feature 规划：
+
+  ```toml
+  [features]
+  default = []
+  native-camera = ["dep:nokhwa"]
+  ```
+
+- Nokhwa 的 `Camera::frame()` 是阻塞调用：必须放在专用 OS thread 或受管理的 `spawn_blocking` 生命周期中，绝不直接在 Tokio async worker 或 GPUI render/update 中调用。
+- 采集实现检查清单：
+  1. 枚举设备并选择稳定 device identifier；
+  2. 协商显式目标格式与帧率；
+  3. 读取实际返回的格式、宽高、stride；
+  4. 仅在需要时把 MJPEG/YUYV 等转换为内部约定像素格式；
+  5. 使用单调时钟打时间戳；
+  6. 发布 owned/reusable frame storage，不保留 borrowed backend buffer；
+  7. stop 信号能唤醒阻塞采集并 join 线程；
+  8. 分平台验证相机权限、Windows Media Foundation、Linux backend。
+- 桌面端首版采集宽高比与 Web 端对齐：
+  - 默认 `4:3`，720p 目标 `960×720`，480p 目标 `640×480`；
+  - 帧率 `ideal 24fps / max 30fps`；
+  - 远端任意宽高比在 UI 中统一放入 `4:3` 视频框，内容 contain 居中留黑边。
+- 设备权限/无设备：
+  - 用户拒绝权限或没有设备时仍可加入房间：可以仅接收远端媒体、聊天；
+  - UI 展示英文提示并允许重试；
+  - 后续开启摄像头/麦克风需要重新协商（新轨道触发 renegotiation）。
+- 屏幕采集作为 future extension：复用 `VideoCapture`/`VideoFrame` 边界，需单独评估平台权限、分辨率/帧率和带宽策略；不进入第一版。
+
+### 5.5 编解码
+
+- **已确认**：第一版视频编码使用 **VP8**（软件实现基于 `libvpx`），音频编码使用 **Opus**（软件实现基于 `libopus`）。两者浏览器普遍支持、免专利费、互通与许可风险低，适合作为 CallRoom 的首版 codec。
+- 媒体引擎与 codec 的组合固定为：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8 + Opus。
+- 编解码适配层规划为独立模块，不把 codec 对象放进 UI 或 `VideoFrame`：
+  - 视频编码输入 `VideoFrame`，输出 `EncodedVideoFrame`（包含 keyframe 标记）；
+  - 视频解码输入远端编码帧/RTP sample，输出 `VideoFrame`；
+  - 音频编码/解码 Opus 48kHz、20ms 帧；
+  - 支持关键帧请求（RK/PLI/FIR）和码率/分辨率动态调整。
+- 具体 Rust 绑定与本地构建方式（例如 `vpx`/`libvpx-sys`、`opus`/`audiopus` 等）在 Phase M2/M4 做 spike 验证 macOS、Windows 构建并确认版本后写入依赖与 CI；不提前锁定未验证的 crate 版本。
+- 后续优化候选：H.264 硬件编码（macOS VideoToolbox / Windows Media Foundation），以及 VP9/AV1；第一版不做。
+- **已评估但不采用（首版）**：Google libwebrtc + Rust FFI。其媒体能力最完整（codec、AEC、拥塞控制、simulcast 等），但 libwebrtc 需要 Chromium/GN 规模构建或依赖第三方预编译库，C++ ABI/回调生命周期/打包分发/许可审计成本高；因此保留在媒体适配器边界后作为未来备选，不进入 M0–M6 主路径。GStreamer `webrtcbin` 和 `str0m` 同样不作为第一版。
+
+### 5.6 WebRTC 适配器（`webrtc` / webrtc-rs）
+
+- 媒体引擎已确定为 `webrtc` crate（webrtc-rs），目标版本参考 `webrtc 0.21.5`（starter 生成时的 docs.rs 版本）；该系列 API 与旧版 Pion 风格/webrtc-rs 0.11 示例不同，禁止直接复制旧 `APIBuilder`/`MediaEngine` 示例。集成前在锁文件和目标平台上重新验证。
+- 发送端必须把**已编码** VP8/H.264/VP9/AV1 access unit 交给 WebRTC track：
+  - 使用 `TrackLocalStaticSample` 路径：创建 `MediaStreamTrack`（协商 codec/SSRC/encoding 参数）→ 构造 `TrackLocalStaticSample` → 添加到 PeerConnection → 协商后获取 payload type → 写入已编码 sample 与 duration；
+  - `TrackLocalStaticSample` 负责 RTP packetization，**不负责原始像素编码**；
+  - 不要将 RGB/BGRA/NV12 原始像素直接写入 Track。
+- `gollum-media::webrtc` 职责：
+  - PeerConnection 创建与关闭；
+  - ICE server 配置（来自 `/api/turn-credentials` + 默认 STUN）；
+  - 本地/远端 SDP description 设置；
+  - `on_ice_candidate` 事件与应用信令 DTO 映射；
+  - 本地 Track 注册、远端 Track 接收；
+  - RTCP / stats / connection state；
+  - 将编码帧写入 Track。
+- 不负责：摄像头开关、像素格式转换、GPUI 预览、房间成员/聊天业务、自行发明 JSON schema。
+- API 集成检查清单：
+  1. 用认证后的 TURN endpoint 结果构造 `RTCIceServer`；
+  2. 构建 `RTCConfigurationBuilder` / `PeerConnectionBuilder`，安装事件 handler；
+  3. `on_ice_candidate` -> 现有 `signal` 的 `ice-candidate` DTO；
+  4. 创建本地 track/transceiver 并在创建 offer 前加入；
+  5. `create_offer` -> `set_local_description` -> 通过信令发送 SDP；
+  6. 收到远端 answer -> `set_remote_description`；
+  7. 远端 description 设置前缓存 incoming candidates，设置后按序 `add_ice_candidate`；
+  8. 远端 track 启动独立接收/解码路径；
+  9. 通话结束时关闭 PeerConnection 并释放 sender/track；
+  10. 0.21 API 实际构造依赖 codec 注册和 RTP encoding 参数，先做独立编译/运行 spike 再接入 app。
+
+### 5.7 多 Peer 与编码复用
+
+```text
+CameraSource -> VideoFrame
+                 ├── Preview
+                 └── Encoder (one or more encoding profiles)
+                       ├── Peer A sender / RTP state A
+                       ├── Peer B sender / RTP state B
+                       └── Peer C sender / RTP state C
+```
+
+- 同一个已编码帧可以复用到多个 Peer 的 payload，但每条 PeerConnection 仍有独立 RTP sender/SSRC、序列号、传输状态和 RTCP 反馈。
+- 第一版单编码配置 + 单 Peer 优先跑通，随后扩展到最多 3 个 Peer。
+- 若不同 Peer 需要不同码率/分辨率，再引入多编码层（Simulcast/SVC）或 SFU；第一版不提前实现。
+
+### 5.8 远端接收、解码与 GPUI 渲染
+
+- `on_track` 获取远端轨道后按独立接收/解码路径处理；解码不得占用 GPUI 主线程。
+- VP8 解码输出 I420/VideoFrame，再转换为 BGRA/RGBA 提交 GPUI 图片/纹理元素；具体纹理 API 按当前 GPUI 版本封装在 `apps/desktop` 的渲染适配层。
+- 渲染使用 latest-frame 语义：解码/渲染慢时丢旧帧，避免延迟累积。
+- 每个远端 Peer 的渲染/解码资源在 `participant-left`、重连、Peer 失败或房间关闭时显式释放。
+- 无远端画面/摄像头关闭时展示 `avatar_for` 生成的圆形头像和 email（复用现有 `gollum-core` 头像算法与 `apps/desktop/src/elements` 的 `default_avatar`）。
+
+### 5.9 音频（规划）
+
+- 独立于视频管线：采集、时钟、编码、抖动缓冲、解码和播放独立建模，不与视频 `VideoFrame` 队列混用。
+- 计划使用平台音频采集/播放库（如 `cpal`）或系统接口；具体依赖在音频里程碑验证。
+- 编码 Opus 48kHz、20ms 帧；音频码率按 Opus 默认或后续显式设置，Web 端当前未显式限制音频码率。
+- 需要考虑：
+  - 麦克风采集与扬声器播放的时钟同步；
+  - jitter buffer 与丢包隐藏；
+  - 回声消除、降噪、自动增益控制（参考 Web 端 `echoCancellation` / `noiseSuppression` / `autoGainControl`）；
+  - mute（track.enabled 切换）与物理 stop capture 的区别；
+  - 本地预览静音，远端音频播放；
+  - macOS/Windows 权限与默认设备选择；
+  - 无麦克风/无摄像头时仍可加入并只接收媒体。
+- 第一版视频垂直切片可以先不包含音频；与 Web CallRoom 完整对齐前必须补齐双语音频，并验证与浏览器 Opus 互通。
+
+## 6. CallRoom 会话与信令
+
+### 6.1 加入与连接时序
+
+```mermaid
+sequenceDiagram
+    participant App as Gollum App
+    participant API as Dashboard Worker
+    participant DO as CallRoom DO
+    participant Peer as Existing Browser/Peer
+
+    App->>API: POST /api/rooms/:id/join (Cookie)
+    API->>DO: /internal/join
+    DO-->>API: room, participant, participants
+    API-->>App: JoinResponse
+    App->>API: GET /api/turn-credentials (Cookie)
+    API-->>App: TurnCredentials (4h)
+    App->>API: WS /api/rooms/:id/ws (Cookie Upgrade)
+    API->>DO: upgrade with verified identity
+    DO-->>App: room-state
+    DO-->>Peer: participant-joined
+    Peer->>DO: signal(offer, to=App)
+    DO-->>App: signal(offer, from=Peer)
+    App->>DO: signal(answer, to=Peer)
+    DO-->>Peer: signal(answer, from=App)
+    App->>DO: signal(ice-candidate, to=Peer)
+    Peer->>DO: signal(ice-candidate, to=App)
+    Note over App,Peer: DTLS-SRTP 媒体直连或经 TURN relay
+```
+
+步骤：
+
+SDP、Offer、Answer 和 ICE candidate 都是控制面数据，只通过信令 WebSocket 传输，不进入媒体帧 channel。
+
+1. **Join**：`POST /api/rooms/:id/join`；错误按 §3.6 映射，密码存在时仅保留在内存。
+2. **TURN**：`GET /api/turn-credentials`；解析 `iceServers`、`expiresAt`（约 4 小时有效）；同一 PeerConnection 复用，重连/临近过期重新请求；可附加默认 STUN（与 Web 端 `DEFAULT_ICE_SERVERS` 对齐）。
+3. **WebSocket**：连接 `/api/rooms/:id/ws`，在握手请求中注入 Cookie。
+4. **`room-state`**：保存房间、self、成员列表、最近消息；清理不在线成员的旧 Peer；**不主动向已有在线成员发 offer**。
+5. **Offer 发起规则（必须与 Web 端一致）**：
+   - 已有成员收到 `participant-joined(new_user)`：关闭旧 Peer（如存在）→ 新建 PeerConnection → 加入本地音视频轨道；若无本地轨道则添加 `recvonly` 的 audio/video transceiver → 创建 offer 并发送 `signal`；
+   - 新成员收到已有成员的 offer：创建 PeerConnection → `set_remote_description(offer)` → 加入本地轨道或 `recvonly` transceiver → 创建 answer 并发送；
+   - `participant-left`：关闭对应 PeerConnection，释放解码器/渲染资源；
+   - 本地媒体后开启/替换/关闭触发 renegotiation：发送新 offer，走同一套礼貌（polite）规则。
+6. **ICE candidate**：
+   - 收到 candidate 时若尚未设置远端 description，按 `from` 排队缓存（可设上限，参考 Web 端最近 50 条）；
+   - `set_remote_description` 后按序 `add_ice_candidate`；
+   - 本端产生 candidate 立即发送 `signal`，忽略 candidate 为 `None` 的结束事件；
+   - 不依赖服务端 `end-of-candidates`。
+7. **Glare 处理**：
+   - 与 Web 端保持一致：`polite = self_user_id > peer_id`（字符串比较）；
+   - 非 polite 一方在 `making_offer || signaling_state != Stable` 时忽略对方 offer；
+   - polite 一方在冲突时接受对端 offer；webrtc-rs 如要求显式 rollback，需要执行 rollback 并做专门互通测试。
+8. **ICE restart**：监听 connection state；`failed` 时尝试 `restartIce()`（与 Web 端当前行为一致）；是否自动重建整个 PeerConnection 作为后续增强，不在第一版隐式替换。
+
+### 6.2 `RoomSession` Actor 与状态机
+
+- `RoomSession` 独占 WebSocket、TURN 配置、PeerMap、本地媒体控制句柄和统计轮询任务；通过 channel 接收 UI/业务命令，向 UI 推送事件和只读状态快照。
+- 命令建议：`Join`、`Leave`、`SendChat`、`ToggleMic`、`ToggleCamera`、`SetAdmin`、`CloseRoom`、`JoinRoom`（房间列表/密码）。
+- 事件建议：`RoomState`、`ParticipantChanged`、`Chat`、`PeerState`、`LocalMediaChanged`、`RemoteVideoFrame`、`Closed`、`Error`、`MediaState`、`QualityPolicy`。
+- 状态机：
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Joining: join(roomId, password)
+    Joining --> Preparing: join ok
+    Preparing --> Connecting: WS connecting
+    Connecting --> InRoom: room-state
+    InRoom --> Reconnecting: WS closed (retriable)
+    Reconnecting --> InRoom: room-state / ws reconnected
+    Reconnecting --> Closed: close code non-retriable / retry exhausted
+    InRoom --> Leaving: leave()
+    Joining --> Closed: join error
+    InRoom --> Closed: room-closed / 4001 / 4002 / 4003
+    Leaving --> Closed: leave sent / WS closed
+    Closed --> [*]
+```
+
+- 房间状态与参与者规则由服务端 DO 权威决定；客户端只镜像展示，不自行计算管理员转移或容量。
+- 管理员（`role == "admin"` / `adminUserId == self`）可执行 `set-admin`、`close-room`；普通成员不可见或禁用管理员操作，但最终权限以服务端校验为准。
+- 主动离开：发送 `leave`，等待短暂确认后关闭 WS、PeerConnection、本地相机/麦克风；如果发送失败也要执行本地清理。
+- 窗口关闭、账号登出、应用退出、切换账号时同样执行离开和资源释放。
+
+### 6.3 TURN / ICE 配置
+
+- `/api/turn-credentials` 返回短时 coturn REST API 凭据（4 小时 TTL），凭据格式由服务端生成；TURN shared secret 只保存在 Worker/服务端，绝不进入客户端代码或仓库。
+- 客户端组合默认 STUN 与返回的 `iceServers`；同一通话复用同一组凭据，`expiresAt - 5 分钟` 后提前刷新。
+- 获取 TURN 凭据失败时可参考 Web 端回退到默认 STUN 并提示降级，但不能因此泄露错误详情。
+- 支持 **relay-only 配置开关**（已确认）：在调试/高级配置中提供开关，默认关闭；开启后对该通话的 ICE 使用 `iceTransportPolicy = relay`，只允许 TURN relay candidate，用于验证 TURN 路径、排查受限网络以及测试 relay-state / quality-policy。
+- 生产环境使用 `turns:` / `turn:...?transport=tcp` 回退，处理 UDP 受限网络。
+
+### 6.4 质量策略、分辨率与统计
+
+与 Web 端对齐：
+
+- 桌面采集默认 `4:3`、24fps（max 30fps）；720p 短边 720（`960×720`），480p 短边 480（`640×480`）。
+- 视频发送最大码率：720p 约 `1_500_000 bps`，480p 约 `800_000 bps`；音频使用 Opus 默认（当前不显式限制）。
+- 每约 5 秒采集一次每个已连接 Peer 的 stats：
+  - 查找选中 candidate pair，检查 local/remote `candidateType == "relay"`；
+  - 将“任一已连接 Peer 走 relay”的聚合值通过 `relay-state` 上报，且仅在状态变化时发送；
+  - 采集 `availableOutgoingBitrate`、`qualityLimitationReason`、RTT、packet loss、bytes、FPS 等指标，供自适应策略和调试面板使用。
+- 收到 `quality-policy`：
+  - `mode == "forced" && maxResolution == "480p"`：强制降级本地采集约束和 sender `maxBitrate` 到 480p/800kbps，直到策略解除；
+  - `mode == "adaptive"`：根据带宽自适应：
+    - 参考 Web 阈值：`availableOutgoingBitrate < 900kbps` 或 `qualityLimitationReason == "bandwidth"` 连续 2 次检查降 480p；
+    - `>= 1.2Mbps` 且无带宽受限连续 3 次检查升回 720p；
+    - 服务端触发强制条件：`relayCount > maxParticipants / 2`（2 人房 2 人 relay、3 人房 2+、4 人房 3+）时广播 forced 480p。
+- 本地切换分辨率通过重新应用采集约束/编码器配置与所有 Peer sender 参数；对端通过 SDP/编码帧自然适配，不需要自定义信令字段。
+- 统计和调试信息可展示：选中 candidate pair 类型、RTT、收发字节、编码 FPS、采集 FPS、丢帧数、丢包率、连接状态；不在默认 UI 展示敏感地址信息。
+
+### 6.5 聊天、成员与管理员
+
+- 聊天：发送前 trim，空消息忽略，≤2000 字符；本地保留最近 200 条并用 `message.id` 去重；`room-state.recentMessages` 最多 100 条（服务端内存历史，重启/休眠后丢失为预期）。
+- 渲染聊天为纯文本，禁止任何 HTML/Markdown 执行。
+- 成员列表根据 `role`/`adminUserId` 展示管理员标识、在线状态、摄像头/麦克风状态；按 `joinOrder` 排序。
+- 管理员操作：`set-admin` 转移管理员；`close-room` 关闭房间；失败展示 `error`。
+- 房间列表/创建：使用 `GET /api/rooms`、`POST /api/rooms`；创建后调用/打开房间（DO 已由服务端初始化）；`participantCount` 与 `hasPassword` 等直接使用服务端返回。
+- 分享链接/密码：桌面端只需保留内存中的房间密码用于对应用户交互；若未来提供复制链接功能，需明确提示链接可能含密码，且不把密码持久化到磁盘。
+
+## 7. 应用层架构与 GPUI 集成
+
+### 7.1 服务归属与多账号/多窗口
+
+- 相比 `LocationService` 由 `AppController` 持有共享实例，媒体/通话同样需要进程级协调：
+  - `AppController` 持有进程级 `MediaService`（设备枚举、摄像头/麦克风采集租约、预览帧槽）和 `CallService`（已确认：第一版单活动通话）。
+  - 每个账号窗口发起 CallRoom 操作时使用该账号的 `SessionCookie`；房间列表是所有账号可见的 dashboard 资源。
+  - 第一版限制：同一时刻只有一个活动通话/采集租约；其他窗口尝试加入时提示先离开当前通话（英文提示），避免两个 PeerConnection 争抢同一摄像头。
+  - 后续如需多窗口同时通话，可将 `RoomSession` 按窗口/账号持有，共享 `MediaService` 的采集源与编码帧 fan-out。
+- 关闭窗口、退出登录/切换账号、应用退出时：
+  - 如果该窗口拥有活动通话或采集租约，执行 `leave`、关闭 WebSocket、关闭所有 PeerConnection、停止并 join 采集线程；
+  - 清理 GPUI 预览纹理/远端视频句柄；
+  - 退出最后一个窗口时应用退出（现有 `QuitMode::LastWindowClosed` 语义不变）。
+
+### 7.2 线程与异步边界
+
+- WebSocket/TURN HTTP/WebRTC 事件循环运行在专用 Tokio runtime 或 `CallService` 管理的异步任务中；不得阻塞 GPUI 主线程。
+- 采集使用专用线程（Nokhwa 阻塞 API）；编码/解码使用独立 task/专用线程；`gollum-media` 负责生命周期与关停。
+- GPUI UI 线程只消费：
+  - 房间/成员/聊天状态快照；
+  - 本地预览和远端视频的最新帧/纹理更新；
+  - 音量/状态/错误事件；
+  - 用户操作命令。
+- 更新 UI 必须通过 GPUI 的 model/entity update 或 `spawn_in`/`update_in` 等既有机制回到 UI 线程；不要在 WebRTC 回调或采集线程直接触碰 view。
+- 音频播放使用独立音频输出线程/回调，不能进入 GPUI 渲染循环。
+
+### 7.3 页面与路由规划
+
+沿用当前 `MainView`（NavStack）+ `CommonView`（Sidebar + Router）结构：
+
+- 已确认：`CommonView` 侧边栏新增 `Calls`（图标按钮，collapsed 状态只显示图标），路由 `CommonRoute::Calls` 加载 `CallView`。
+- `CallView` 内部状态：
+  - **Lobby**：活跃房间列表（名称、创建者、人数/上限、是否有密码、创建时间）、刷新、创建房间表单（名称、2–4 人、可选密码 4–64 字符）、房间 id/密码加入入口；
+  - **In Room**：通话界面；离开/房间关闭后回到 Lobby；
+  - 后续如需要沉浸式全屏，可再抽到 MainView NavStack 的独立 `CallRoomPage`，不阻塞第一版。
+- 页面使用 `gpui-kit` 现有组件（`Button`、`Input`、`RadioGroup`/Select、`PopupMenu`、`Avatar`、`Label`、`Accordion` 等）；所有文案英文；不引入自定义样式绕过主题 token。
+
+### 7.4 UI 状态与交互
+
+建议的 `RoomViewState`（GPUI 侧）：
+
+```text
+RoomViewState {
+  room: Option<RoomSummary>,
+  participants: Vec<ParticipantPresence>,
+  self_user_id: Option<String>,
+  connection: Disconnected | Connecting | Connected | Reconnecting | Closed,
+  peers: HashMap<UserId, PeerViewState>,
+  chat: Vec<ChatMessage>,
+  local_camera_on: bool,
+  local_mic_on: bool,
+  media_error: Option<String>,
+  quality: QualityPolicy,
+  closed_reason: Option<String>,
+  notice: Option<String>,
+}
+```
+
+界面要点：
+
+- 视频网格：按成员展示 4:3 视频框；远端画面 `contain` 居中留黑；无画面时显示头像 + email；本地预览可单独标记“You”。
+- 本地/远端音量条可复用 5 级圆角矩形样式（参考 Web `VolumeMeter`），默认淡灰、达到级别绿色；本地预览默认静音。
+- 顶部/侧边展示房间状态（Connecting/Reconnecting/Connected）、房间名、人数上限；错误和提示用英文。
+- 控制条：摄像头开关、麦克风开关、离开房间；离开需要确认或明确按钮语义；摄像头/麦克风不可用时给出提示但不阻止留在房间。
+- 成员列表：在线状态、管理员徽章、摄像头/麦克风状态、管理员可转移管理员/关闭房间；操作失败显示错误。
+- 聊天面板：输入框、发送按钮、消息列表（纯文本、去重、保留最近 200 条）、可滚动；聊天错误不退出连接。
+- 密码门/加入错误：401/404/409/403 映射到英文提示；密码输入不持久化。
+- 调试面板（已确认支持）：展示 Peer 连接状态、ICE candidate pair、RTT、FPS、码率、丢包、重连事件，并提供 relay-only 配置开关；默认隐藏/不参与主渲染循环，可从调试入口或设置中打开。
+- 复用 `default_avatar`/`avatar_for` 展示成员头像；头像只依赖既有身份信息，不引入网络头像请求。
+
+## 8. 安全与隐私
+
+- **认证**：只复用 ebichu session cookie；只向 `dashboard.ebichu.cc`（及显式配置的测试 base）发送；不向 TURN/STUN/第三方发送 cookie。
+- **TURN 凭据**：由已认证 Worker 端按 4 小时有效期签发；客户端只使用返回的 `iceServers`，不保存/提交 shared secret。
+- **密码**：CallRoom 密码仅保存在进程内存和必要控件状态中，不写进 settings、日志或崩溃报告；分享提示如涉及密码需明确告知风险。
+- **日志**：禁止记录 cookie、token、密码、完整 SDP/ICE 地址与 TURN 凭据；错误只保留可操作的状态码/错误类别。
+- **媒体安全**：WebRTC 使用 DTLS-SRTP 端到端加密；TURN 只中继加密包，不解析媒体；不做服务端录制。
+- **平台权限**：
+  - macOS：在打包配置中添加 `NSCameraUsageDescription`、`NSMicrophoneUsageDescription`，权限被拒时展示英文说明并可重试；
+  - Windows：验证 Media Foundation 摄像头/麦克风访问与打包权限；
+  - Linux：后续按 V4L2/GStreamer/PulseAudio 等验证。
+- **输入与消息**：聊天和房间名按纯文本处理；服务端仍有 32KB 消息体上限、2000 字符/5 次每秒限制，客户端同时做本地校验。
+- **资源清理**：离开、关闭窗口、登出、房间关闭、应用退出都必须关闭 WS、PeerConnection、轨道和采集线程；不能因 UI 卸载遗漏设备释放。
+
+## 9. 里程碑与验收标准
+
+> 实现顺序优先保证“与 Web CallRoom 协议和单 Peer 视频互通”，不要在第一版同时引入多端抽象、硬件编码、SFU、录制和 iroh 集成。当前阶段只写规划，不创建空 crate。
+
+### Phase M0 — 协议、HTTP/WS 与房间信令（对应 starter M0 + Web R1）
+
+- 复制/纳入 CallRoom protocol v1 schema 与 fixtures，新增协议 DTO/契约测试；
+- 复用 `gollum-auth` session cookie；
+- 实现 `/api/rooms`、`/api/rooms/:id/join`、`/api/turn-credentials` 和 `/api/rooms/:id/ws` 的 HTTP/WS 客户端；
+- 实现 `RoomSession` actor、`room-state`、成员事件、聊天、管理员操作、`leave`、`room-closed`、错误映射、关闭码与重连状态机；
+- 暂不接入媒体/WebRTC；加入房间时可按 `recvonly` 规则等待后续阶段实现，未处理 offer 时浏览器可能显示该成员媒体连接失败，但聊天/成员/房间流程可验证。
+
+验收：
+
+- Rust 能加入无密码/有密码房间，收到 `room-state`/`recentMessages`；
+- 能在浏览器显示 Rust 发送的聊天，收到成员加入/离开/管理员变更/房间关闭；
+- 能处理 401/404/409/403 错误和 `4001`–`4005` 关闭码；
+- 自动化测试使用假 HTTP/WS 服务器，不访问真实生产服务。
+
+### Phase M1 — 摄像头采集与本地 GPUI 预览（对应 starter M1）
+
+- 建立 `gollum-media` 基础 crate：`VideoFrame`、格式/时间戳/校验、Pipeline fan-out；
+- 接入 Nokhwa（feature `native-camera`）并实现采集线程、格式/权限/释放；
+- 实现 latest-frame preview 到 GPUI 的纹理渲染；
+- 暂不接 WebRTC。
+
+验收：
+
+- 连续预览 10 分钟无持续内存增长；
+- 窗口卡顿时不会累积旧帧（队列有界、丢帧可统计）；
+- 关闭预览/退出时停止采集并释放摄像头；
+- macOS/Windows 权限拒绝或设备缺失时给出英文提示且不崩溃。
+
+### Phase M2 — 单向视频 Rust -> Browser（对应 starter M2 + M3）
+
+- 实现 VP8 编码器适配（libvpx）与关键帧/码率基础控制；
+- 实现 `gollum-media::webrtc` 的 PeerConnection/Track 适配（`webrtc 0.21.5`、`TrackLocalStaticSample`）；
+- 接入已有 Signal DTO：offer/answer、ICE candidate 队列、polite/glare、ICE restart；
+- 先用 STUN 跑通，再用 relay-only 配置开关（`iceTransportPolicy=relay`）验证 TURN；
+- 暂不实现音频、远端解码、多人、Simulcast、SFU、硬件编码。
+
+验收：
+
+- 浏览器能连续播放 Rust 摄像头视频，浏览器 stats 中 `bytesSent` 增长；
+- Rust 先进入、浏览器后进入：Rust 收到 `participant-joined` 主动发起 offer；
+- 浏览器先进入、Rust 后进入：Rust 作为 answerer 正确响应；
+- 强制 relay 时 selected candidate pair 为 relay，且 `relay-state` 变化被上报。
+
+### Phase M3 — Browser -> Rust 接收与渲染（对应 starter M4）
+
+- `on_track` 接收远端视频轨道，接入 VP8 解码器；
+- 解码帧通过 latest-frame 路径提交 GPUI 渲染；
+- `participant-left`/Peer 失败/重连时释放解码与渲染资源。
+
+验收：浏览器摄像头画面能显示在 gollum 窗口，切换成员/离开后无资源泄漏；本地/远端摄像头开关与 `media-state` 同步。
+
+### Phase M4 — 音频（对应 starter M5）
+
+- 独立音频采集/播放抽象；接入 Opus 编码/解码（libopus，48kHz、20ms 帧）；
+- 本地静音预览、远端音频播放、音量监测；
+- 评估/启用平台 AEC/NS/AGC，jitter buffer 与丢包隐藏；
+- 区分 mute 与 stop capture，处理无麦克风设备。
+
+验收：与浏览器双向语音稳定，无明显持续漂移；mute/摄像头关闭不误释放设备；设备切换/拒绝权限可恢复。
+
+### Phase M5 — 多成员、TURN 质量策略与重连（对应 Web R3）
+
+- PeerMap 支持最多 3 个并发 Peer，编码帧复用到多个 sender；
+- relay-state 聚合、quality-policy 强制 480p/自适应 720p–480p、sender `maxBitrate`；
+- WS 指数退避重连、15 秒宽限期的服务端语义、`restartIce()`、关闭码处理；
+- 房间列表/创建、密码/容量错误、管理员转移、管理员关闭、无摄像头/仅音频加入。
+
+验收：
+
+- 4 人房间（Web + Rust 混合）成员互相可见、音视频互通；
+- 强制 TURN、网络断线重连、管理员关闭/转移、房间满/密码错误均符合协议；
+- stats/质量策略变化正确影响本地采集/编码参数；
+- 关闭窗口/登出/应用退出正确 `leave` 并清理资源。
+
+### Phase M6 — 平台打包、体验与稳定性（对应 Web R4）
+
+- macOS/Windows 摄像头/麦克风权限文案、打包配置和人工权限测试；
+- 有界队列调优、CPU/内存优化、长时间通话 soak；
+- 调试统计面板、relay-only 配置开关、错误提示、英文文案统一；
+- 多账号/多窗口下的采集租约与切换行为验证；
+- 评估后续能力：屏幕共享、硬件编码、H.264/VP9、多窗口并行通话、SFU/Simulcast（均为后续，不阻塞当前目标）。
+
+### 推荐首批垂直切片
+
+只实现：
+
+```text
+Nokhwa -> VideoFrame -> VP8 encoder
+  -> webrtc TrackLocalStaticSample
+  -> WebRTC -> Browser
+```
+
+明确不做：音频、多人、Simulcast、SFU、远端解码、硬件编码、iroh 集成。该链路验证成功后再抽象和扩展。
+
+## 10. 测试与验证计划
+
+### 10.1 自动化测试
+
+- **协议契约**：以 CallRoom v1 schema/fixtures 为输入，验证 `protocol` 模块的 serde 序列化/反序列化、`self` 关键字映射、可选字段、未知 type 容错、2000 字符/32KB 边界。
+- **状态机**：`RoomSession` 的 join/leave/reconnect/close code、房间关闭、管理员变化、`room-state` 清理；使用可控时间和假 WS 流。
+- **Peer 协商**：offer/answer 发起规则、polite/glare、candidate 排队与上限、ICE restart、Peer 清理；以 mock/SDP 事件驱动单元测试。
+- **管线**：preview latest-frame 覆盖、encoder 有界队列非阻塞/丢帧、音频独立队列、采集 stop/join。
+- **质量策略**：relay 阈值（2/3/4 人）、forced 480p、自适应降级/恢复计数、sender 码率设置。
+- **HTTP/WS 集成**：使用本地假 HTTP + WebSocket 服务器（仿照现有 auth/location 测试）验证 join 错误、Cookie/Origin/Authorization 注入、消息转发、关闭码、重连退避；测试绝不访问真实 `dashboard.ebichu.cc`。
+- **Media 抽象**：Nokhwa/编码器/WebRTC 可用 mock 或 feature-gated smoke test；真实互通测试标记为手动/显式环境测试。
+
+### 10.2 手动/真实联调矩阵
+
+- 浏览器 Chrome/Edge 与 gollum 双向音视频；
+- Rust 先进入 / 浏览器后进入，以及相反顺序；
+- 2/3/4 人混合房间；
+- 强制 TURN（`iceTransportPolicy = relay`）和 STUN-only 路径；
+- 摄像头/麦克风权限拒绝、无设备、仅音频加入；
+- 断网/关闭 WebSocket 后 15 秒内重连、超过宽限期后的成员离开；
+- 管理员转移、管理员关闭房间、所有人离开自动关闭；
+- 房间密码错误/缺失、房间满、房间已关闭；
+- 长时间通话与窗口最小化/恢复、GPU/CPU 占用；
+- 多账号窗口、关闭窗口/登出/退出时的资源释放。
+
+### 10.3 CI 与 feature 策略
+
+- `cargo check --workspace --all-targets` 与 `cargo test --workspace` 覆盖不启用 native camera 的默认 feature 组合；
+- macOS/Windows CI 覆盖 `native-camera` 的编译检查（若依赖安装受限则拆分为明确 job，不能静默跳过目标平台）；
+- WebRTC/编解码重型依赖安装到独立 crate 后，确认不会让普通 UI 检查重新编译整个媒体栈；
+- 不在 CI 调用生产服务或真实 TURN；需要真实浏览器/网络的手动测试记录在验证清单中，不伪造为自动化通过。
+
+### 10.4 平台打包检查
+
+- macOS：`Info.plist` 包含相机/麦克风用途说明；测试首次权限弹窗与拒绝后重试；
+- Windows：验证 Media Foundation 设备访问、防火墙/TURN UDP/TCP 行为、安装包运行；
+- 发布构建未签名时继续遵循现有 release workflow 说明；签名/公证不写入仓库秘密。
+
+## 11. 风险与已确认决策
+
+### 11.1 风险
+
+| 风险 | 影响 | 应对 |
+| --- | --- | --- |
+| `webrtc 0.21.5` API 处于迁移期 | 示例代码不可编译、track/transceiver 参数不明确 | 先在独立 spike 中固定版本编译运行，再接入 app；不直接复制旧 API 示例 |
+| Rust 与浏览器 VP8/Opus 互通细节 | 有 SDP 但无画面/无声音 | 第一版锁定 VP8 + Opus，SDP codec 偏好显式配置；逐项核对 negotiated payload type/SSRC/关键帧 |
+| libvpx/Opus 依赖在 macOS/Windows 构建复杂 | 编译时间/打包体积上升 | 编解码适配层隔离在 `gollum-media`，评估系统/预编译绑定与 feature，必要时验证 GStreamer 备选方案 |
+| 音频回声/时钟漂移 | 通话体验差 | 启用平台 AEC/NS/AGC，独立音频线程、jitter buffer 与 20ms Opus 帧；先双人验证再扩大 |
+| GPUI 主线程卡顿或纹理泄漏 | UI 不流畅、内存增长 | 解码/编码/采集/网络全部离开 UI 线程；latest-frame 有界队列；离开/切换释放纹理 |
+| 摄像头权限与 Windows 后端差异 | 无法采集或崩溃 | 分平台权限/设备测试；权限拒绝/无设备仍可加入并接收媒体 |
+| 多窗口/多账号争抢设备 | 采集失败或串流 | 第一版单活动通话 + 进程级设备租约；后续再设计多会话共享采集 |
+| TURN UDP 受限/凭据过期 | 无法跨 NAT 或长时通话中断 | iceServers 同时配置 UDP/TCP；提前刷新凭据；强制 relay 测试 |
+| 浏览器/桌面协议漂移 | 字段不兼容、信令失败 | schema + fixtures 快照契约测试；未知消息容错；同步 dashboard schema 变更 |
+| Cookie 域名/开发环境差异 | 401 或鉴权泄露 | 生产固定 HTTPS/WSS；只对 dashboard 注入 Cookie；测试用假服务端显式配置 |
+| 本地多轨与 SDP 重协商时序 | offer glare、candidate 丢失 | 复用 Web 端发起/礼貌规则、candidate 队列、generation 防竞态；覆盖测试 |
+| 长时通话内存/资源增长 | 通话不稳定 | bounded queue、释放远端解码/纹理、soak 测试、统计 dropped frames/bytes |
+
+### 11.2 已确认决策与后续待定项
+
+已确认：
+
+1. **入口**：`CommonView` 侧边栏新增 `Calls` 菜单项。
+2. **里程碑顺序**：音频与视频不要求在同一里程碑；先按 M2/M3 跑通视频垂直切片，M4 再补音频。
+3. **房间能力**：支持创建房间（`POST /api/rooms`）和房间列表/加入；密码重置不作要求，若后续产品需要再由 dashboard 补充 REST API 后接入。
+4. **并发模型**：第一版单活动通话，进程级 `MediaService`/`CallService` 管理设备租约；多窗口并行通话留到后续。
+5. **调试能力**：支持 relay-only 配置开关和调试面板（展示连接/候选对/统计指标）。
+6. **媒体引擎与编解码**：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8（libvpx）+ Opus（libopus）；H.264 硬件编码、VP9、AV1 与 Google libwebrtc FFI 暂不进入第一版。
+
+后续待定/验证项（不阻塞按里程碑实施）：
+
+1. 具体 Rust 绑定与构建方式：`vpx`/`libvpx-sys`、`opus`/`audiopus` 等 crate 的版本与 macOS arm64/x86_64、Windows MSVC 构建验证在 M2/M4 spike 中确认；AEC/NS/AGC 与播放设备选择路径在 M4 细化。
+2. 屏幕共享是否进入后续路线（暂不进入第一版）。
+3. 多窗口/多账号并行通话与共享采集租约的演进（第一版单活动通话）。
+
+## 12. 参考文档
+
+本地设计输入（`.tmp` 不入库，仅供实现时参考）：
+
+- `.tmp/gollum-webrtc-starter/README.md`
+- `.tmp/gollum-webrtc-starter/docs/ARCHITECTURE.md`
+- `.tmp/gollum-webrtc-starter/docs/DECISIONS.md`
+- `.tmp/gollum-webrtc-starter/docs/IMPLEMENTATION_PLAN.md`
+- `.tmp/gollum-webrtc-starter/docs/INTEGRATION.md`
+- `.tmp/gollum-webrtc-starter/examples/browser-peer/README.md`
+- `.tmp/gollum-webrtc-starter/crates/media-core/src/lib.rs`
+- `.tmp/gollum-webrtc-starter/crates/media-pipeline/src/lib.rs`
+- `.tmp/gollum-webrtc-starter/crates/media-capture-nokhwa/README.md`
+- `.tmp/gollum-webrtc-starter/crates/media-webrtc/README.md`
+- dashboard 仓库：`docs/room/README.md`、`docs/room/signaling-protocol.md`、`docs/room/rust-client-integration.md`、`docs/room/protocol/v1/room-protocol.schema.json`、`docs/room/protocol/v1/fixtures/*.json`、`docs/room/implementation-audit.md`
+- `docs/crate-architecture.md`（媒体与通话 crate 边界）
+- `docs/auth.md`（session cookie 与鉴权约定）
+- `docs/multi-account.md`（多账号/窗口生命周期）
+- `docs/validation-checklist.md`（验证流程）
+- `webrtc-rs 0.21.5`：<https://docs.rs/webrtc/latest/webrtc/>
+- `TrackLocalStaticSample`：<https://docs.rs/webrtc/latest/webrtc/media_stream/track_local/static_sample/>
+- `Nokhwa`：<https://docs.rs/nokhwa/latest/nokhwa/>

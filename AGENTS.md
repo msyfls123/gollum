@@ -5,7 +5,7 @@ Repository guidance for coding agents working on `gollum`.
 ## Project Overview
 
 - `gollum` is a Rust desktop application built with GPUI through the `gpui-kit` crate.
-- The repository is a Cargo workspace: the virtual workspace manifest lives at the root (`members = ["apps/desktop", "crates/gollum-core", "crates/gollum-storage", "crates/gollum-auth", "crates/gollum-location"]`) and the desktop application package (`name = "gollum"`) lives in `apps/desktop/`. Shared workspace settings (`[patch.crates-io]`, `[profile.dev]`) stay in the root `Cargo.toml`; `Cargo.lock` and `rust-toolchain.toml` stay at the repository root.
+- The repository is a Cargo workspace: the virtual workspace manifest lives at the root (`members = ["apps/desktop", "crates/gollum-core", "crates/gollum-storage", "crates/gollum-auth", "crates/gollum-location", "crates/gollum-room-protocol", "crates/gollum-call"]`) and the desktop application package (`name = "gollum"`) lives in `apps/desktop/`. Shared workspace settings (`[patch.crates-io]`, `[profile.dev]`) stay in the root `Cargo.toml`; `Cargo.lock` and `rust-toolchain.toml` stay at the repository root.
 - The crate uses Rust edition 2024 and follows the `nightly` toolchain declared in `rust-toolchain.toml`.
 - The application is a multi-account, authentication-gated desktop app: it stores multiple signed-in accounts under the gollum data directory, opens an account's `MainView` when there is exactly one active account, and otherwise shows a tabbed login hub (`Accounts` / `Sign in`).
 - Authentication talks to the production ebichu login service at `https://login.ebichu.cc` (not a local development server).
@@ -44,7 +44,7 @@ cargo check --workspace --all-targets --config 'source.ustc.registry="sparse+htt
 ```
 
 - The integration tests in `apps/desktop/tests/auth_flow.rs` start a local `TcpListener` fake HTTP server on `127.0.0.1:0`. They need loopback socket binding permission. In a sandbox that blocks `bind`, run the tests outside the sandbox; a sandbox failure presents as `PermissionDenied` / `Operation not permitted`.
-- Tests must never call the real `https://login.ebichu.cc` service.
+- Tests must never call the real `https://login.ebichu.cc` or `https://dashboard.ebichu.cc` services. CallRoom tests (`crates/gollum-call/tests/m0_flow.rs`) use local fake HTTP/WebSocket servers on `127.0.0.1:0`.
 
 ### Agent Cargo coordination
 
@@ -55,13 +55,15 @@ cargo check --workspace --all-targets --config 'source.ustc.registry="sparse+htt
 
 ## Code Layout
 
-- Workspace root: virtual `Cargo.toml` (`members = ["apps/desktop", "crates/gollum-core", "crates/gollum-storage", "crates/gollum-auth", "crates/gollum-location"]`, root `[patch.crates-io]` and `[profile.dev]`), `Cargo.lock`, `rust-toolchain.toml`, `vendor/gpui-pre/`, `scripts/`, `.cargo/config.toml.example` (and local `.cargo/config.toml` for build jobs).
+- Workspace root: virtual `Cargo.toml` (`members = ["apps/desktop", "crates/gollum-core", "crates/gollum-storage", "crates/gollum-auth", "crates/gollum-location", "crates/gollum-room-protocol", "crates/gollum-call"]`, root `[patch.crates-io]` and `[profile.dev]`), `Cargo.lock`, `rust-toolchain.toml`, `vendor/gpui-pre/`, `scripts/`, `.cargo/config.toml.example` (and local `.cargo/config.toml` for build jobs).
 - Desktop package `gollum` lives in `apps/desktop/` (`apps/desktop/src/`, `apps/desktop/tests/`).
 - Shared crates:
   - `crates/gollum-core/` — GPUI-free identity helpers (`is_valid_account_id`, `normalize_email`) and deterministic avatar helpers (`avatar_for`).
   - `crates/gollum-storage/` — data directory resolution (`default_app_data_dir`), settings persistence (`ThemePreference`, `account_settings_path`, legacy settings paths, load/save), and private file/directory helpers (`ensure_private_dir`, `write_private_file`).
   - `crates/gollum-auth/` — GPUI-free `api` (`ApiClient`), `auth` (`AuthClient`, `SessionCookie`, `SessionCookieStore`, `AuthError`, `default_app_data_dir` re-export), and `accounts` (`Account`, `AccountStore`, legacy migration, account ID/email helpers).
   - `crates/gollum-location/` — GPUI-free `LocationService` core, `LocationCache`, `LocationProvider` / `IpInfoProvider` / `SystemLocationProvider`, location models, and coordinate validation.
+  - `crates/gollum-room-protocol/` — GPUI-free CallRoom v1 protocol DTOs (`model`, `message`, `SignalData`, `ClientMessage`, `ServerMessage`), vendored protocol schema and fixtures under `protocol/room/`, and fixture contract tests.
+  - `crates/gollum-call/` — GPUI-free CallRoom M0 client: `RoomHttpClient`, `connect_room_websocket`, `RoomSession` actor (`RoomCommand` / `RoomEvent` / `RoomSnapshot`), reconnect policy, and CallRoom error mapping. Cookie injection reuses `gollum-auth` session cookies; media/WebRTC are not implemented yet.
 - `apps/desktop/src/lib.rs` exposes desktop modules and re-exports shared crates at the crate root (`crate::accounts`, `crate::api`, `crate::auth`, `crate::avatar`, `crate::location`, `crate::settings`):
   - `common` (`apps/desktop/src/common/`) — desktop UI helpers:
     - `settings` — GPUI theme global state/application and system appearance synchronization; re-exports storage settings types and functions.

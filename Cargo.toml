@@ -6,6 +6,8 @@ members = [
     "crates/gollum-storage",
     "crates/gollum-auth",
     "crates/gollum-location",
+    "crates/gollum-room-protocol",
+    "crates/gollum-call",
 ]
 
 [patch.crates-io]

@@ -1,0 +1,5 @@
+{
+  "type": "error",
+  "code": "TARGET_NOT_FOUND",
+  "message": "目标成员不在线"
+}

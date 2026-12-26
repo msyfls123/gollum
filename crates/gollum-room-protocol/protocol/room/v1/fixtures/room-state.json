@@ -1,0 +1,44 @@
+{
+  "type": "room-state",
+  "room": {
+    "id": "Ab3xK9mQ2pLz",
+    "name": "晚饭后随便聊聊",
+    "maxParticipants": 4,
+    "hasPassword": true,
+    "createdBy": "user_123",
+    "creatorEmail": "bob@example.com",
+    "adminUserId": "user_123",
+    "status": "active",
+    "createdAt": "2026-12-23T01:00:00.000Z",
+    "updatedAt": "2026-12-23T01:01:00.000Z",
+    "closedAt": null,
+    "participantCount": 2
+  },
+  "self": {
+    "userId": "user_456",
+    "email": "alice@example.com",
+    "role": "member",
+    "joinOrder": 2,
+    "joinedAt": "2026-12-23T01:01:00.000Z",
+    "online": true
+  },
+  "participants": [
+    {
+      "userId": "user_123",
+      "email": "bob@example.com",
+      "role": "admin",
+      "joinOrder": 1,
+      "joinedAt": "2026-12-23T01:00:00.000Z",
+      "online": true
+    },
+    {
+      "userId": "user_456",
+      "email": "alice@example.com",
+      "role": "member",
+      "joinOrder": 2,
+      "joinedAt": "2026-12-23T01:01:00.000Z",
+      "online": true
+    }
+  ],
+  "recentMessages": []
+}

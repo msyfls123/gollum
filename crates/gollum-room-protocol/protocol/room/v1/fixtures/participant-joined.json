@@ -1,0 +1,11 @@
+{
+  "type": "participant-joined",
+  "participant": {
+    "userId": "user_456",
+    "email": "alice@example.com",
+    "role": "member",
+    "joinOrder": 2,
+    "joinedAt": "2026-12-23T01:01:00.000Z",
+    "online": true
+  }
+}
