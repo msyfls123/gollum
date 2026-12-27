@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use gpui::{
     Anchor, App, AppContext as _, AnyElement, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement,
-    ObjectFit, ParentElement, Render, StatefulInteractiveElement as _, Styled, StyledImage as _,
-    Subscription, Window, div, img, px, rgb,
+    ObjectFit, ParentElement, Render, RenderImage, StatefulInteractiveElement as _, Styled,
+    StyledImage as _, Subscription, Window, div, img, px, rgb,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -20,6 +23,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gollum_call::{CallSnapshot, ConnectionState, PeerCallSnapshot};
 
 use crate::controller;
+use crate::elements::default_avatar;
 use crate::media::{MediaService, MediaState};
 
 fn connection_label(state: ConnectionState) -> &'static str {
@@ -216,8 +220,6 @@ impl CallView {
         match result {
             Ok(()) => {
                 self.join_error = None;
-                self.room_input
-                    .update(cx, |input, cx| input.set_value("", window, cx));
                 self.password_input
                     .update(cx, |input, cx| input.set_value("", window, cx));
                 cx.notify();
@@ -613,6 +615,103 @@ impl CallView {
                 .child(content),
         )
     }
+
+    fn render_remote_videos(
+        &self,
+        snapshot: &CallSnapshot,
+        remote_previews: &BTreeMap<String, Arc<RenderImage>>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let self_id = snapshot
+            .room
+            .self_participant
+            .as_ref()
+            .map(|participant| participant.user_id.clone());
+        let mut participants: Vec<(String, String)> = Vec::new();
+        for participant in &snapshot.room.participants {
+            if Some(participant.user_id.as_str()) == self_id.as_deref() {
+                continue;
+            }
+            participants.push((participant.user_id.clone(), participant.email.clone()));
+        }
+        for user_id in snapshot.peers.keys() {
+            if Some(user_id.as_str()) == self_id.as_deref() {
+                continue;
+            }
+            if !participants.iter().any(|(id, _)| id == user_id) {
+                participants.push((user_id.clone(), user_id.clone()));
+            }
+        }
+        if participants.is_empty() {
+            return div().into_any_element();
+        }
+
+        let muted = cx.theme().muted_foreground;
+        let tiles: Vec<AnyElement> = participants
+            .iter()
+            .map(|(user_id, email)| {
+                let camera_off = snapshot
+                    .room
+                    .remote_media
+                    .get(user_id)
+                    .is_some_and(|state| !state.camera);
+                let preview = if camera_off {
+                    None
+                } else {
+                    remote_previews.get(user_id).cloned()
+                };
+                let viewport = div()
+                    .w_full()
+                    .aspect_ratio(4.0 / 3.0)
+                    .rounded(cx.theme().radius_lg)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .overflow_hidden()
+                    .bg(rgb(0x000000));
+                let viewport = if let Some(image) = preview {
+                    viewport
+                        .child(img(image).size_full().object_fit(ObjectFit::Contain))
+                        .into_any_element()
+                } else {
+                    let label = if camera_off {
+                        "Camera off"
+                    } else {
+                        "Waiting for video..."
+                    };
+                    viewport
+                        .child(
+                            v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .gap_2()
+                                .p_4()
+                                .child(default_avatar(email, 64.0))
+                                .child(div().text_xs().text_color(muted).child(label)),
+                        )
+                        .into_any_element()
+                };
+                v_flex()
+                    .w(px(360.0))
+                    .gap_2()
+                    .child(viewport)
+                    .child(div().text_xs().text_color(muted).child(email.clone()))
+                    .into_any_element()
+            })
+            .collect();
+
+        v_flex()
+            .w_full()
+            .gap_3()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Remote video"),
+            )
+            .child(h_flex().w_full().flex_wrap().gap_3().children(tiles))
+            .into_any_element()
+    }
 }
 
 impl Render for CallView {
@@ -657,7 +756,8 @@ impl Render for CallView {
             )
         };
 
-        let (call_active, relay_only, call_snapshot, call_error) = match &self.call {
+        let (call_active, relay_only, call_snapshot, call_error, remote_previews) = match &self.call
+        {
             Some(call) => {
                 let service = call.read(cx);
                 (
@@ -665,6 +765,7 @@ impl Render for CallView {
                     service.relay_only(),
                     service.snapshot().clone(),
                     service.error().map(str::to_string),
+                    service.remote_previews().clone(),
                 )
             }
             None => (
@@ -672,6 +773,7 @@ impl Render for CallView {
                 false,
                 CallSnapshot::default(),
                 Some("Call service is unavailable.".to_string()),
+                BTreeMap::new(),
             ),
         };
 
@@ -793,6 +895,7 @@ impl Render for CallView {
                         loading_devices,
                         cx,
                     ))
+                    .child(self.render_remote_videos(&call_snapshot, &remote_previews, cx))
                     .when_some(status_line, |this, line| {
                         this.child(
                             div()

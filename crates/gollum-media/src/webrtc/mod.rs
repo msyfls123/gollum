@@ -6,6 +6,7 @@
 //! DTOs, camera capture or GPUI rendering.
 
 mod peer;
+mod vp8_rtp;
 
 use std::fmt;
 

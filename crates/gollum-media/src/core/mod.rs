@@ -180,6 +180,8 @@ pub enum MediaError {
     SourceStopped,
     #[error("Encoder error: {0}")]
     Encoder(String),
+    #[error("Decoder error: {0}")]
+    Decoder(String),
     #[error("WebRTC error: {0}")]
     WebRtc(String),
 }

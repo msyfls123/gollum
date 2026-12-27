@@ -369,11 +369,14 @@ fn stop_session_off_thread(session: CaptureSession) {
         .ok();
 }
 
-/// Converts a BGRA32 frame into a GPUI `RenderImage`.
+/// Converts a BGRA32 frame into a GPUI `RenderImage` for on-screen display.
 ///
 /// GPUI's `RenderImage` stores BGRA bytes in an `RgbaImage` buffer, so the
-/// capture pipeline targets BGRA32 directly and no per-pixel conversion is
-/// required here.
+/// capture pipeline targets BGRA32 directly and no per-channel conversion is
+/// required here. GPUI 0.3 has no element-level horizontal flip, so display
+/// images are mirrored here: both the local self-view and remote video tiles
+/// are mirrored, while the original `frame` bytes sent to the encoder remain
+/// untouched.
 pub(crate) fn preview_image_from_frame(frame: &VideoFrame) -> Result<Arc<RenderImage>, String> {
     if frame.format != PixelFormat::Bgra32 {
         return Err(format!(
@@ -388,9 +391,24 @@ pub(crate) fn preview_image_from_frame(frame: &VideoFrame) -> Result<Arc<RenderI
     if frame.data.len() != expected {
         return Err("Camera frame size does not match its dimensions".to_string());
     }
-    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.data.to_vec())
+    let mut data = frame.data.to_vec();
+    mirror_bgra_horizontal(&mut data, frame.width as usize);
+    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, data)
         .ok_or_else(|| "Unable to build the preview image".to_string())?;
     Ok(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+}
+
+fn mirror_bgra_horizontal(data: &mut [u8], width: usize) {
+    let stride = width * 4;
+    for row in data.chunks_exact_mut(stride) {
+        for x in 0..width / 2 {
+            let left = x * 4;
+            let right = (width - 1 - x) * 4;
+            for channel in 0..4 {
+                row.swap(left + channel, right + channel);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -416,6 +434,23 @@ mod tests {
         let size = image.size(0);
         assert_eq!((size.width.0, size.height.0), (2, 2));
         assert_eq!(image.as_bytes(0), Some(frame.data.as_ref()));
+    }
+
+    #[test]
+    fn mirrors_bgra_rows_horizontally_for_display() {
+        let mut frame = bgra_frame(3, 2);
+        let pixels: Vec<u8> = (0..3_u8)
+            .flat_map(|x| [x, x + 10, x + 20, 255])
+            .collect();
+        frame.data = Arc::from(pixels.repeat(2));
+        let image = preview_image_from_frame(&frame).expect("render image");
+        let bytes = image.as_bytes(0).expect("image bytes");
+        let expected_row: Vec<u8> = [2_u8, 1, 0]
+            .into_iter()
+            .flat_map(|x| [x, x + 10, x + 20, 255])
+            .collect();
+        assert_eq!(bytes, expected_row.repeat(2).as_slice());
+        assert_ne!(bytes, frame.data.as_ref());
     }
 
     #[test]

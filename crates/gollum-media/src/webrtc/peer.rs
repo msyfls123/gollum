@@ -7,12 +7,13 @@ use rtc::media::Sample;
 use rtc::media_stream::MediaStreamTrack;
 use rtc::peer_connection::configuration::interceptor_registry::register_default_interceptors;
 use rtc::peer_connection::configuration::media_engine::{MIME_TYPE_OPUS, MIME_TYPE_VP8, MediaEngine};
+use rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use rtc::rtp_transceiver::rtp_sender::{
     RTCRtpCodec, RTCRtpCodecParameters, RTCRtpCodingParameters, RTCRtpEncodingParameters,
     RtpCodecKind,
 };
 use rtc::rtp_transceiver::{RTCRtpTransceiverDirection, RTCRtpTransceiverInit};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use webrtc_rs::media_stream::track_local::TrackLocal;
 use webrtc_rs::media_stream::track_local::static_sample::TrackLocalStaticSample;
 use webrtc_rs::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
@@ -25,7 +26,10 @@ use webrtc_rs::peer_connection::{
 };
 use webrtc_rs::rtp_transceiver::RtpSender;
 
-use crate::core::{EncodedVideoFrame, MediaError};
+use crate::codec::Vp8Decoder;
+use crate::core::{EncodedVideoFrame, MediaError, VideoFrame};
+
+use super::vp8_rtp::{Vp8AccessUnit, Vp8RtpAssembler};
 
 use super::{
     CandidatePairStats, CandidateType, DEFAULT_OPUS_PAYLOAD_TYPE, DEFAULT_VP8_PAYLOAD_TYPE,
@@ -151,6 +155,7 @@ fn local_candidate_from_json(json: WebRtcIceCandidateInit) -> Option<IceCandidat
 struct EventHandler {
     events: mpsc::UnboundedSender<WebRtcEvent>,
     remote_packets_received: Arc<AtomicU64>,
+    remote_video_tx: watch::Sender<Option<Arc<VideoFrame>>>,
 }
 
 #[async_trait::async_trait]
@@ -206,22 +211,111 @@ impl PeerConnectionEventHandler for EventHandler {
             stream_id,
         });
 
-        // M2 does not decode remote media yet, but track events must be drained
-        // so the driver's per-track event channel never backs up.
-        let packets = Arc::clone(&self.remote_packets_received);
-        if tokio::runtime::Handle::try_current().is_ok() {
-            tokio::spawn(async move {
-                while let Some(event) = track.poll().await {
-                    match event {
-                        TrackRemoteEvent::OnRtpPacket(_) => {
-                            packets.fetch_add(1, Ordering::Relaxed);
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        match kind {
+            MediaKind::Video => self.spawn_video_track(track),
+            MediaKind::Audio => {
+                // M3 still does not decode audio, but track events must be
+                // drained so the driver's per-track channel never backs up.
+                let packets = Arc::clone(&self.remote_packets_received);
+                tokio::spawn(async move {
+                    while let Some(event) = track.poll().await {
+                        match event {
+                            TrackRemoteEvent::OnRtpPacket(_) => {
+                                packets.fetch_add(1, Ordering::Relaxed);
+                            }
+                            TrackRemoteEvent::OnEnded => break,
+                            _ => {}
                         }
-                        TrackRemoteEvent::OnEnded => break,
-                        _ => {}
+                    }
+                });
+            }
+        }
+    }
+}
+
+impl EventHandler {
+    /// Drains a remote VP8 video track on a Tokio task, depacketizes RTP into
+    /// VP8 access units and decodes them on a dedicated worker thread. The
+    /// latest decoded frame is published through a `watch` channel so a slow
+    /// consumer coalesces to the newest frame instead of accumulating lag.
+    fn spawn_video_track(&self, track: Arc<dyn TrackRemote>) {
+        let (raw_tx, raw_rx) = std::sync::mpsc::channel::<Vp8AccessUnit>();
+        let (pli_tx, mut pli_rx) = mpsc::unbounded_channel::<()>();
+        let remote_ssrc = Arc::new(AtomicU32::new(0));
+        let decoder_video_tx = self.remote_video_tx.clone();
+        let decoder_pli_tx = pli_tx.clone();
+
+        let _ = std::thread::Builder::new()
+            .name("gollum-vp8-decode".to_string())
+            .spawn(move || {
+                let mut decoder = Vp8Decoder::new();
+                let mut last_pli: Option<Instant> = None;
+                while let Ok(unit) = raw_rx.recv() {
+                    match decoder.decode(&unit.data, unit.timestamp) {
+                        Ok(Some(frame)) => {
+                            let _ = decoder_video_tx.send_replace(Some(Arc::new(frame)));
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            let now = Instant::now();
+                            if last_pli.is_none_or(|last| {
+                                now.duration_since(last) >= Duration::from_millis(500)
+                            }) {
+                                last_pli = Some(now);
+                                let _ = decoder_pli_tx.send(());
+                            }
+                        }
                     }
                 }
             });
-        }
+
+        let pli_ssrc = Arc::clone(&remote_ssrc);
+        let pli_track = Arc::clone(&track);
+        let _ = tokio::spawn(async move {
+            while pli_rx.recv().await.is_some() {
+                let pli: Box<dyn rtc::rtcp::Packet> = Box::new(PictureLossIndication {
+                    sender_ssrc: 1,
+                    media_ssrc: pli_ssrc.load(Ordering::Relaxed),
+                });
+                if pli_track.write_rtcp(vec![pli]).await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let remote_packets = Arc::clone(&self.remote_packets_received);
+        let track_video_tx = self.remote_video_tx.clone();
+        let _ = tokio::spawn(async move {
+            let mut assembler = Vp8RtpAssembler::new();
+            let mut initial_pli_sent = false;
+            while let Some(event) = track.poll().await {
+                match event {
+                    TrackRemoteEvent::OnRtpPacket(packet) => {
+                        remote_packets.fetch_add(1, Ordering::Relaxed);
+                        remote_ssrc.store(packet.header.ssrc, Ordering::Relaxed);
+                        if !initial_pli_sent {
+                            initial_pli_sent = true;
+                            let _ = pli_tx.send(());
+                        }
+                        if let Some(unit) = assembler.push_packet(&packet)
+                            && raw_tx.send(unit).is_err()
+                        {
+                            break;
+                        }
+                        if assembler.take_needs_keyframe() {
+                            let _ = pli_tx.send(());
+                        }
+                    }
+                    TrackRemoteEvent::OnEnded => break,
+                    _ => {}
+                }
+            }
+            drop(raw_tx);
+            let _ = track_video_tx.send_replace(None);
+        });
     }
 }
 
@@ -242,6 +336,8 @@ pub struct WebRtcPeer {
     pc: Arc<dyn PeerConnection>,
     video: Option<LocalVideoTrack>,
     remote_packets_received: Arc<AtomicU64>,
+    remote_video_tx: watch::Sender<Option<Arc<VideoFrame>>>,
+    remote_video_rx: watch::Receiver<Option<Arc<VideoFrame>>>,
     video_frames_written: AtomicU64,
 }
 
@@ -289,9 +385,11 @@ impl WebRtcPeer {
         let rtc_config = config_builder.build();
 
         let remote_packets_received = Arc::new(AtomicU64::new(0));
+        let (remote_video_tx, remote_video_rx) = watch::channel(None);
         let handler = Arc::new(EventHandler {
             events,
             remote_packets_received: Arc::clone(&remote_packets_received),
+            remote_video_tx: remote_video_tx.clone(),
         });
 
         let udp_addrs = if config.local_udp_addrs.is_empty() {
@@ -313,6 +411,8 @@ impl WebRtcPeer {
             pc: Arc::new(pc),
             video: None,
             remote_packets_received,
+            remote_video_tx,
+            remote_video_rx,
             video_frames_written: AtomicU64::new(0),
         })
     }
@@ -527,7 +627,15 @@ impl WebRtcPeer {
     }
 
     pub async fn close(&self) {
+        let _ = self.remote_video_tx.send_replace(None);
         let _ = self.pc.close().await;
+    }
+
+    /// Latest decoded remote video frame, if the remote side is sending VP8
+    /// video. The receiver uses latest-frame semantics: slow consumers observe
+    /// the newest frame instead of queuing every frame.
+    pub fn subscribe_remote_video(&self) -> watch::Receiver<Option<Arc<VideoFrame>>> {
+        self.remote_video_rx.clone()
     }
 
     /// Number of remote RTP packets drained from remote tracks so far.
@@ -662,6 +770,7 @@ mod tests {
             WebRtcPeer::connect(WebRtcConfig::loopback(Vec::new()), answer_events_tx)
                 .await
                 .expect("answerer");
+        let answer_remote_video = answerer.subscribe_remote_video();
         offerer.add_video_track().await.expect("offerer track");
         offerer
             .add_recvonly_transceiver(MediaKind::Audio)
@@ -754,6 +863,25 @@ mod tests {
             offer_stats.selected_pair.as_ref().map(|pair| pair.local_type),
             Some(CandidateType::Host)
         );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let decoded = loop {
+            if let Some(frame) = answer_remote_video.borrow().clone() {
+                break frame;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for decoded remote VP8 frame"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert_eq!((decoded.width, decoded.height), (64, 64));
+        assert_eq!(decoded.format, PixelFormat::Bgra32);
+        assert_eq!(decoded.data.len(), 64 * 64 * 4);
+        let pixel = &decoded.data[..4];
+        assert!((i32::from(pixel[0]) - 128).abs() <= 24);
+        assert!((i32::from(pixel[1]) - 128).abs() <= 24);
+        assert!((i32::from(pixel[2]) - 128).abs() <= 24);
 
         // Ensure event queues don't grow unbounded in the test.
         let mut seen = VecDeque::new();

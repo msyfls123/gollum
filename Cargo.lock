@@ -2927,6 +2927,7 @@ dependencies = [
  "rtc",
  "thiserror 2.0.23",
  "tokio",
+ "vp8-decoder",
  "vp8-encoder",
  "webrtc",
 ]

@@ -14,7 +14,10 @@ use gollum_call::{
     CallMediaConfig, CallMediaSession, ConnectionState, ReconnectPolicy, RoomClientConfig,
     RoomSessionConfig,
 };
-use gollum_media::core::{MediaTimestamp, PixelFormat, VideoFrame};
+use gollum_media::codec::Vp8Encoder;
+use gollum_media::core::{
+    MediaTimestamp, PixelFormat, VideoCodec, VideoEncodingConfig, VideoFrame,
+};
 use gollum_media::webrtc::{
     IceCandidateInit as MediaIceCandidateInit, WebRtcConfig, WebRtcEvent, WebRtcPeer,
 };
@@ -913,6 +916,163 @@ async fn enabling_camera_after_join_renegotiates_and_reports_media_state() {
         delivered,
         "browser did not receive Rust video after enabling camera: snapshot={:?}",
         session.snapshot()
+    );
+
+    browser_ice_task.abort();
+    writer_task.abort();
+    browser.lock().await.close().await;
+    session.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn browser_video_is_decoded_and_cleared_when_participant_leaves() {
+    let mut http = FakeHttpServer::start(vec![FakeResponse::json(
+        200,
+        &fixture_text("join-response.json"),
+    )]);
+    let mut ws = FakeWsServer::start().await;
+    let (session, mut connection) = join_media_session(&mut http, &mut ws, false).await;
+    let remote_videos = session.subscribe_remote_videos();
+
+    connection.send_json(fixture_json("room-state.json")).await;
+    wait_call_snapshot(&session, |snapshot| {
+        snapshot.room.connection == ConnectionState::Connected
+    })
+    .await;
+
+    let (mut sink, mut stream) = connection.socket.split();
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
+    let writer_task = tokio::spawn(async move {
+        while let Some(value) = out_rx.recv().await {
+            if sink.send(Message::text(value.to_string())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let (browser_events_tx, mut browser_events_rx) = mpsc::unbounded_channel();
+    let browser = WebRtcPeer::connect(WebRtcConfig::loopback(Vec::new()), browser_events_tx)
+        .await
+        .expect("browser peer");
+    let browser = Arc::new(Mutex::new(browser));
+
+    let ice_out = out_tx.clone();
+    let browser_ice_task = tokio::spawn(async move {
+        while let Some(event) = browser_events_rx.recv().await {
+            if let WebRtcEvent::LocalIceCandidate(candidate) = event {
+                let _ = ice_out.send(browser_ice_signal("user_123", &candidate));
+            }
+        }
+    });
+
+    // The browser publishes video; Rust joined without a camera and answers
+    // receive-only, then must receive and decode the remote VP8 stream.
+    let browser_offer = {
+        let mut browser = browser.lock().await;
+        browser
+            .add_video_track()
+            .await
+            .expect("browser video track");
+        browser.create_offer().await.expect("browser offer")
+    };
+    out_tx
+        .send(server_signal(
+            "user_123",
+            json!({ "kind": "offer", "sdp": browser_offer }),
+        ))
+        .expect("queue browser offer");
+
+    let mut pending_rust_ice = Vec::new();
+    let answer_sdp = loop {
+        let message = next_client_message(&mut stream).await;
+        if message["type"] == "signal" && message["to"] == "user_123" {
+            match message["data"]["kind"].as_str() {
+                Some("answer") => {
+                    break message["data"]["sdp"]
+                        .as_str()
+                        .expect("answer sdp")
+                        .to_string();
+                }
+                Some("ice-candidate") => {
+                    pending_rust_ice.push(ice_candidate_from_json(&message["data"]));
+                }
+                _ => {}
+            }
+        }
+    };
+    browser
+        .lock()
+        .await
+        .set_remote_answer(answer_sdp)
+        .await
+        .expect("browser remote answer");
+    for candidate in pending_rust_ice {
+        browser
+            .lock()
+            .await
+            .add_ice_candidate(candidate)
+            .await
+            .expect("browser add pending candidate");
+    }
+
+    let mut encoder = Vp8Encoder::new(VideoEncodingConfig {
+        codec: VideoCodec::Vp8,
+        width: 64,
+        height: 64,
+        fps: 30,
+        bitrate_bps: 300_000,
+    })
+    .expect("encoder");
+    let mut frames = 0u32;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut received = None;
+    while Instant::now() < deadline {
+        let frame = test_frame(frames);
+        frames += 1;
+        if let Some(encoded) = encoder.encode(&frame).expect("encode") {
+            let _ = browser
+                .lock()
+                .await
+                .write_video_frame(&encoded, Duration::from_millis(33))
+                .await;
+        }
+        pump_client_ice(&mut stream, &browser, "user_123", Duration::from_millis(25)).await;
+        if let Some(frame) = remote_videos.borrow().get("user_123").cloned() {
+            received = Some(frame);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let frame = received.unwrap_or_else(|| {
+        panic!(
+            "remote video frame was not decoded in time: snapshot={:?}",
+            session.snapshot()
+        )
+    });
+    assert_eq!((frame.width, frame.height), (64, 64));
+    assert_eq!(frame.format, PixelFormat::Bgra32);
+    assert_eq!(frame.data.len(), 64 * 64 * 4);
+
+    out_tx
+        .send(json!({
+            "type": "participant-left",
+            "userId": "user_123",
+            "reason": "left"
+        }))
+        .expect("queue participant-left");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut cleared = false;
+    while Instant::now() < deadline {
+        if !remote_videos.borrow().contains_key("user_123") {
+            cleared = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        cleared,
+        "remote video should be cleared after participant-left: {:?}",
+        remote_videos.borrow().keys().collect::<Vec<_>>()
     );
 
     browser_ice_task.abort();

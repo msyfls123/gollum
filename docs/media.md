@@ -221,6 +221,8 @@ M1 实际布局：`crates/gollum-media/src/core/mod.rs`（帧/格式/时间戳/�
 
 M2 实际布局：`crates/gollum-media/src/codec/vp8.rs`（纯 Rust `vp8-encoder` 适配，`vp8` feature）、`crates/gollum-media/src/webrtc/{mod.rs,peer.rs}`（`WebRtcPeer`，`webrtc` feature 且隐含 `vp8`）、`crates/gollum-call/src/media.rs`（`CallMediaSession` / PeerMap / TURN 回退 / VP8 编码线程 / stats+relay-state）、`apps/desktop/src/business/call.rs`（`CallService`）与 `apps/desktop/src/views/call.rs`（加入表单、relay-only 开关、状态与调试统计）。
 
+M3 实际布局：`crates/gollum-media/src/codec/vp8_decode.rs`（纯 Rust `vp8-decoder` 适配，`vp8` feature）、`crates/gollum-media/src/webrtc/vp8_rtp.rs`（RTP → VP8 access unit 组帧）、`WebRtcPeer::subscribe_remote_video()` latest-frame `watch`、`CallMediaSession::subscribe_remote_videos()`（按 user id 映射）、`CallService::remote_previews()`（BGRA `RenderImage` 缓存）与 `CallView` 远端视频 tile 网格（无帧时显示头像及 `Camera off` / `Waiting for video...`）。
+
 ### 4.2 依赖方向
 
 ```text
@@ -342,7 +344,7 @@ Preview 与 Encoder 不共用同一个队列：
   [features]
   default = []
   native-camera = ["dep:nokhwa", "dep:image"]
-  vp8 = ["dep:vp8-encoder"]
+  vp8 = ["dep:vp8-encoder", "dep:vp8-decoder"]
   webrtc = ["dep:webrtc_rs", "dep:rtc", "dep:async-trait", "dep:bytes", "vp8"]
   ```
 
@@ -369,6 +371,7 @@ Preview 与 Encoder 不共用同一个队列：
 ### 5.5 编解码
 
 - **已确认**：第一版视频编码使用 **VP8**，音频编码使用 **Opus**。两者浏览器普遍支持、免专利费、互通与许可风险低，适合作为 CallRoom 的首版 codec。
+- **M3 实际实现**：VP8 解码采用纯 Rust `vp8-decoder 0.1.3`（`gollum-media` 的 `vp8` feature，`Vp8Decoder`），输出 BGRA32 `VideoFrame`；同样不引入 `libvpx`/pkg-config。
 - **M2 实际实现**：VP8 编码采用纯 Rust `vp8-encoder 0.1.3`（`gollum-media` 的 `vp8` feature，`Vp8Encoder`）。输入 BGRA32 转为 limited-range BT.601 I420 后实时编码；首帧强制关键帧、关键帧间隔 `fps * 2`（约 2 秒，便于首帧丢失或重协商后快速恢复）、支持 `request_keyframe()` 与 `set_bitrate()`；码率控制上限设为目标的 3 倍，避免大关键帧/瞬时码率波动触发整帧丢弃导致画面冻结。`gollum-call` 编码线程从连续帧的微秒时间戳估算实际采集帧率（`frame_fps` 兼容基于帧的时间基），并在帧率明显变化时通过 `set_fps()` 更新编码器，避免把相机微秒时间戳误判为 60fps。不引入 `libvpx`/`env-libvpx-sys` 或 pkg-config，显著降低 macOS/Windows 构建与 CI 依赖复杂度。
 - 媒体引擎与 codec 的组合固定为：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8；MediaEngine 同时注册 Opus（payload 111，48kHz/2ch）以便浏览器 offer 的音频 m-line 可协商为 receive-only，但 M2 不采集、解码或播放音频。
 - 编解码适配层规划为独立模块，不把 codec 对象放进 UI 或 `VideoFrame`：
@@ -384,6 +387,7 @@ Preview 与 Encoder 不共用同一个队列：
 
 - 媒体引擎已确定为 `webrtc` crate（webrtc-rs），目标版本参考 `webrtc 0.21.5`（starter 生成时的 docs.rs 版本）；该系列 API 与旧版 Pion 风格/webrtc-rs 0.11 示例不同，禁止直接复制旧 `APIBuilder`/`MediaEngine` 示例。集成前在锁文件和目标平台上重新验证。
 - **M2 实现状态（已完成）**：`crates/gollum-media/src/webrtc/` 提供 `WebRtcPeer`（`connect` / `add_video_track` / `add_recvonly_transceiver` / `create_offer` / `create_answer` / `set_remote_offer` / `set_remote_answer` / `rollback_local_offer` / `add_ice_candidate` / `restart_ice` / `write_video_frame` / `stats` / `close`）、`WebRtcConfig { ice_servers, relay_only, local_udp_addrs }`、`WebRtcEvent`、`PeerStats` / `CandidatePairStats` / `OutboundVideoStats` 与 `candidate_pair_is_relay`。`webrtc` feature 同时启用 `vp8`；`TrackLocalStaticSample` 只负责 RTP packetization，写入 sample 的 duration 使用 `1/fps`。`webrtc 0.21.5` 的 stats 累加器不会从 track writer 更新 `frames_encoded`/`frames_sent`，`WebRtcPeer::stats` 以本地成功写入帧数补齐。`WebRtcConfig::loopback` 使用 `127.0.0.1:0` 供自动化测试。
+- **M3 实现状态（已完成）**：`WebRtcPeer` 的 `on_track` 对远端视频轨道调用 `spawn_video_track`：RTP 包经 `Vp8RtpAssembler`（`vp8_rtp.rs`，每包新建 `Vp8Packet` 避免跨包状态污染）组装为 VP8 access unit，经 `std::sync::mpsc` 交给专用线程 `gollum-vp8-decode` 用 `Vp8Decoder` 解码，最新帧通过 `watch::Sender::send_replace` 发布（`subscribe_remote_video()`）；首包、序列号缺口和解码失败时以 500ms 节流发送 RTCP PLI 请求关键帧。远端音频轨道仅 drain RTP 包计数，不解码。`CallMediaSession` 订阅各 Peer 的 `remote_video` watch 并汇总为 `watch::Receiver<BTreeMap<user_id, Arc<VideoFrame>>>`（`subscribe_remote_videos()`），在 `participant-left`、`room-state` 离线清理、`media-state(camera=false)`、Peer `ConnectionState(Failed|Closed)`、房间 `Reconnecting`/离开/关闭、Peer 移除时清理对应或全部远端帧，并丢弃已移除 Peer 的残留解码事件。`CallView` 对远端成员以 4:3 tile 展示画面；加入成功后保留 Room ID 输入框内容（仅清空密码）便于 leave/rejoin 测试。
 - 发送端必须把**已编码** VP8/H.264/VP9/AV1 access unit 交给 WebRTC track：
   - 使用 `TrackLocalStaticSample` 路径：创建 `MediaStreamTrack`（协商 codec/SSRC/encoding 参数）→ 构造 `TrackLocalStaticSample` → 添加到 PeerConnection → 协商后获取 payload type → 写入已编码 sample 与 duration；
   - `TrackLocalStaticSample` 负责 RTP packetization，**不负责原始像素编码**；
@@ -431,6 +435,7 @@ CameraSource -> VideoFrame
 - 渲染使用 latest-frame 语义：解码/渲染慢时丢旧帧，避免延迟累积。
 - 每个远端 Peer 的渲染/解码资源在 `participant-left`、重连、Peer 失败或房间关闭时显式释放。
 - 无远端画面/摄像头关闭时展示 `avatar_for` 生成的圆形头像和 email（复用现有 `gollum-core` 头像算法与 `apps/desktop/src/elements` 的 `default_avatar`）。
+- **M3 实现**：`Vp8Decoder` 直接输出 BGRA32 `VideoFrame`；解码线程和每帧 RTP 组装任务位于 `gollum-media`，GPUI 侧由 `CallService` 在后台把新帧转换为 `RenderImage`（沿用现有 `preview_image_from_frame`）并用 `img()` 绘制。`PaintSurface` 仅在 macOS/iOS 可用且需要 NV12 `CVPixelBuffer` 采集源，M3 未接入（见 5.8.1），Windows 继续使用 `img` 路径。GPUI 0.3 没有元素级水平翻转，`preview_image_from_frame` 在生成展示用 `RenderImage` 时对 BGRA 像素做逐行水平镜像，因此本地预览和远端视频 tile 都以镜像方式显示；送往 VP8 编码器的原始帧不做镜像。
 
 ### 5.8.1 本地预览渲染路径与性能分析（补充结论）
 
@@ -612,6 +617,7 @@ stateDiagram-v2
 - 更新 UI 必须通过 GPUI 的 model/entity update 或 `spawn_in`/`update_in` 等既有机制回到 UI 线程；不要在 WebRTC 回调或采集线程直接触碰 view。
 - 音频播放使用独立音频输出线程/回调，不能进入 GPUI 渲染循环。
 - M2 实现：`CallService` 使用 `OnceLock` 持有的进程级多线程 Tokio runtime（线程名 `gollum-call`、`enable_all()`），在 `enter()` guard 中调用 `CallMediaSession::spawn`；GPUI 侧仅用 `cx.spawn` 订阅 `watch::Receiver<CallSnapshot>` 与 `CallEvent` 事件通道并更新 `CallService` Entity。采集帧经 `MediaService::subscribe_frames()` 的 `tokio::sync::broadcast`（容量 4，lag 时跳过旧帧）进入 `CallMediaSession` 的 `VideoFrameSink`（std `sync_channel` 容量 1，满时丢帧并计数），由专用 OS 线程 `gollum-vp8-encoder` 编码后送入有界 Tokio channel；每个 `WebRtcPeer` 的事件经带 `user_id` 的 per-peer channel 汇聚到 `CallMediaSession` actor，避免事件串扰。
+- M3 实现（远端视频）：每个远端视频轨道在 `gollum-media` 中由 Tokio 任务完成 RTP depacketize/组帧，经 std channel 交给专用 OS 线程 `gollum-vp8-decode` 解码；解码结果写入 `watch`，`CallMediaSession` 的转发任务把每 Peer 最新帧合并进 `BTreeMap` watch 并发布 `PeerRemoteVideoEvent`；`CallService` 在 `cx.background_spawn` 中把变更帧转换为 `RenderImage` 并回到 UI 线程更新 `remote_previews`，通过 `generation` 防止离开/重加入后的旧任务写回旧状态。
 
 ### 7.3 页面与路由规划
 
@@ -624,6 +630,7 @@ stateDiagram-v2
   - 后续如需要沉浸式全屏，可再抽到 MainView NavStack 的独立 `CallRoomPage`，不阻塞第一版。
 - 页面使用 `gpui-kit` 现有组件（`Button`、`Input`、`RadioGroup`/Select、`PopupMenu`、`Avatar`、`Label`、`Accordion` 等）；所有文案英文；不引入自定义样式绕过主题 token。
 - M2 实际 `CallView`：保留本地相机预览与设备控制，新增房间 ID / masked 密码 `Input`、`Relay only` `Switch`、`Join room` / `Leave call` `Button`、连接状态/relay 状态/成员列表与每 Peer 调试统计面板（连接/ICE/signaling 状态、selected candidate pair、RTT、bytes、frames/fps、remote packets）。仅当相机处于采集状态时带本地视频加入，否则以 video receive-only 加入；加入/离开时使用当前窗口账号 cookie。Lobby 房间列表、创建房间、聊天、管理员与质量策略 UI 仍在后续里程碑。
+- M3 实际 `CallView`：在本地预览下方增加远端成员视频 tile 列表（4:3、固定宽度）；有解码帧时用 `img` 绘制，无画面时按 `media-state`/等待状态显示 `default_avatar` 与英文提示 `Camera off` / `Waiting for video...`。加入房间成功后不再清空 Room ID 输入框（密码仍清空），便于 leave/rejoin 测试。
 
 ### 7.4 UI 状态与交互
 
@@ -728,6 +735,8 @@ M2 实际在 GPUI 侧暴露 `CallSnapshot { room: RoomSnapshot, peers: BTreeMap<
 
 ### Phase M3 — Browser -> Rust 接收与渲染（对应 starter M4）
 
+> 实现状态：已完成（代码与自动化测试）。`gollum-media` 新增纯 Rust VP8 解码 `codec::Vp8Decoder`（`vp8` feature，`vp8-decoder 0.1.3`）与 RTP 组帧 `webrtc::Vp8RtpAssembler`（`vp8_rtp.rs`），`WebRtcPeer::on_track` 对远端视频建立 depacketize + 专用解码线程 + latest-frame `watch` 路径，首包/缺包/解码失败时发送 RTCP PLI；`CallMediaSession` 汇总每 Peer 远端帧（`subscribe_remote_videos()`）并在离开、离线、peer 失败、重连、关闭时清理；`CallService` 转换 `RenderImage` 并在 `CallView` 渲染远端 tile。自动化测试：`gollum-media` 单元测试（编码后解码颜色、无关键帧 interframe 报错、RTP 组帧/缺包/无起始包）与 loopback 解码断言；`gollum-call` `m2_flow.rs` 新增 browser 视频解码及 `participant-left` 清理测试。真实浏览器画面显示需按 10.2 手动验收。
+
 - `on_track` 接收远端视频轨道，接入 VP8 解码器；
 - 解码帧通过 latest-frame 路径提交 GPUI 渲染；
 - `participant-left`/Peer 失败/重连时释放解码与渲染资源。
@@ -783,7 +792,7 @@ Nokhwa -> VideoFrame -> VP8 encoder
 
 - **协议契约**：以 CallRoom v1 schema/fixtures 为输入，验证 `protocol` 模块的 serde 序列化/反序列化、`self` 关键字映射、可选字段、未知 type 容错、2000 字符/32KB 边界。
 - **状态机**：`RoomSession` 的 join/leave/reconnect/close code、房间关闭、管理员变化、`room-state` 清理；使用可控时间和假 WS 流。
-- **Peer 协商**：offer/answer 发起规则、polite/glare、candidate 排队与上限、ICE restart、Peer 清理；以 mock/SDP 事件驱动单元测试。M2 已覆盖：`gollum-media` `webrtc::peer::tests::loopback_peers_negotiate_and_send_vp8_rtp`（offerer 带 video+recvonly audio，answerer 在 `set_remote_offer` 后添加 track，VP8 RTP 送达）、`gollum-call` `media::tests`（polite 规则、glare 动作、candidate 上限 50、relay 聚合、ICE restart 触发、分辨率码率、sample duration）与 `tests/m2_flow.rs`（假 HTTP/WS 驱动 `CallMediaSession`：Rust 作为 offerer 响应 `participant-joined`、Rust 作为 answerer 响应浏览器 offer、VP8 帧经 loopback WebRTC 送达对端、TURN 失败回退默认 STUN 与请求顺序）。
+- **Peer 协商**：offer/answer 发起规则、polite/glare、candidate 排队与上限、ICE restart、Peer 清理；以 mock/SDP 事件驱动单元测试。M2 已覆盖：`gollum-media` `webrtc::peer::tests::loopback_peers_negotiate_and_send_vp8_rtp`（offerer 带 video+recvonly audio，answerer 在 `set_remote_offer` 后添加 track，VP8 RTP 送达）、`gollum-call` `media::tests`（polite 规则、glare 动作、candidate 上限 50、relay 聚合、ICE restart 触发、分辨率码率、sample duration）与 `tests/m2_flow.rs`（假 HTTP/WS 驱动 `CallMediaSession`：Rust 作为 offerer 响应 `participant-joined`、Rust 作为 answerer 响应浏览器 offer、VP8 帧经 loopback WebRTC 送达对端、TURN 失败回退默认 STUN 与请求顺序）。M3 新增：`gollum-media` `codec::vp8_decode` 单元测试、`webrtc::vp8_rtp` 组帧/缺包测试、loopback 解码断言；`gollum-call` `m2_flow.rs::browser_video_is_decoded_and_cleared_when_participant_leaves` 验证浏览器 VP8 帧解码为 64x64 BGRA 并在 `participant-left` 后清除。
 - **管线**：preview latest-frame 覆盖、encoder 有界队列非阻塞/丢帧、音频独立队列、采集 stop/join。
 - **质量策略**：relay 阈值（2/3/4 人）、forced 480p、自适应降级/恢复计数、sender 码率设置。
 - **HTTP/WS 集成**：使用本地假 HTTP + WebSocket 服务器（仿照现有 auth/location 测试）验证 join 错误、Cookie/Origin/Authorization 注入、消息转发、关闭码、重连退避；测试绝不访问真实 `dashboard.ebichu.cc`。

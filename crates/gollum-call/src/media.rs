@@ -204,6 +204,7 @@ pub struct CallMediaSession {
     events: mpsc::UnboundedReceiver<CallEvent>,
     state: watch::Receiver<CallSnapshot>,
     frame_sink: Option<VideoFrameSink>,
+    remote_videos: watch::Receiver<BTreeMap<String, Arc<VideoFrame>>>,
     task: JoinHandle<()>,
 }
 
@@ -222,6 +223,9 @@ impl CallMediaSession {
         let (state_tx, state_rx) = watch::channel(CallSnapshot::default());
         let (peer_event_tx, peer_event_rx) = mpsc::unbounded_channel();
         let (encoded_tx, encoded_rx) = mpsc::channel::<EncoderOutput>(8);
+        let (remote_videos_tx, remote_videos_rx) =
+            watch::channel::<BTreeMap<String, Arc<VideoFrame>>>(BTreeMap::new());
+        let (remote_video_event_tx, remote_video_event_rx) = mpsc::unbounded_channel();
         let keyframe_request = Arc::new(AtomicBool::new(false));
         let (raw_tx, raw_rx) = std::sync::mpsc::sync_channel::<VideoFrame>(1);
         let bitrate_bps = config.video_bitrate_bps;
@@ -251,12 +255,16 @@ impl CallMediaSession {
             local_video,
             keyframe_request,
             peer_event_tx,
+            remote_video_event_tx,
+            remote_videos_tx,
+            remote_videos: BTreeMap::new(),
         };
         let task = runtime.spawn(actor.run(
             command_rx,
             room_events,
             peer_event_rx,
             encoded_rx,
+            remote_video_event_rx,
         ));
 
         Ok(Self {
@@ -264,6 +272,7 @@ impl CallMediaSession {
             events: event_rx,
             state: state_rx,
             frame_sink,
+            remote_videos: remote_videos_rx,
             task,
         })
     }
@@ -334,6 +343,15 @@ impl CallMediaSession {
         self.state.clone()
     }
 
+    /// Latest decoded remote video frame per peer user id. Frames use
+    /// latest-frame semantics and are removed when the peer leaves, the room
+    /// ends, or the remote reports its camera off.
+    pub fn subscribe_remote_videos(
+        &self,
+    ) -> watch::Receiver<BTreeMap<String, Arc<VideoFrame>>> {
+        self.remote_videos.clone()
+    }
+
     pub async fn shutdown(self) {
         let Self {
             commands, task, ..
@@ -355,9 +373,15 @@ struct PeerWebRtcEvent {
     event: WebRtcEvent,
 }
 
+struct PeerRemoteVideoEvent {
+    user_id: String,
+    frame: Option<Arc<VideoFrame>>,
+}
+
 struct PeerEntry {
     peer: WebRtcPeer,
     forward_task: JoinHandle<()>,
+    remote_video_task: JoinHandle<()>,
     signaling_state: SignalingState,
     connection_state: PeerConnectionState,
     ice_connection_state: IceConnectionState,
@@ -385,6 +409,9 @@ struct MediaActor {
     local_video: bool,
     keyframe_request: Arc<AtomicBool>,
     peer_event_tx: mpsc::UnboundedSender<PeerWebRtcEvent>,
+    remote_video_event_tx: mpsc::UnboundedSender<PeerRemoteVideoEvent>,
+    remote_videos_tx: watch::Sender<BTreeMap<String, Arc<VideoFrame>>>,
+    remote_videos: BTreeMap<String, Arc<VideoFrame>>,
 }
 
 impl MediaActor {
@@ -394,6 +421,26 @@ impl MediaActor {
 
     fn publish_snapshot(&self) {
         let _ = self.state_tx.send(self.snapshot.clone());
+    }
+
+    fn publish_remote_videos(&self) {
+        let _ = self.remote_videos_tx.send_replace(self.remote_videos.clone());
+    }
+
+    fn remove_remote_video(&mut self, user_id: &str) {
+        if self.remote_videos.remove(user_id).is_some() {
+            self.publish_remote_videos();
+        }
+    }
+
+    fn handle_remote_video_event(&mut self, event: PeerRemoteVideoEvent) {
+        match event.frame {
+            Some(frame) if self.peers.contains_key(&event.user_id) => {
+                self.remote_videos.insert(event.user_id, frame);
+                self.publish_remote_videos();
+            }
+            Some(_) | None => self.remove_remote_video(&event.user_id),
+        }
     }
 
     fn self_id(&self) -> Option<String> {
@@ -421,6 +468,7 @@ impl MediaActor {
         mut room_events: mpsc::UnboundedReceiver<RoomEvent>,
         mut peer_events: mpsc::UnboundedReceiver<PeerWebRtcEvent>,
         mut encoded_frames: mpsc::Receiver<EncoderOutput>,
+        mut remote_video_events: mpsc::UnboundedReceiver<PeerRemoteVideoEvent>,
     ) {
         let interval = self
             .config
@@ -461,6 +509,11 @@ impl MediaActor {
                 peer_event = peer_events.recv() => {
                     if let Some(peer_event) = peer_event {
                         self.handle_peer_event(peer_event).await;
+                    }
+                }
+                remote_video_event = remote_video_events.recv() => {
+                    if let Some(remote_video_event) = remote_video_event {
+                        self.handle_remote_video_event(remote_video_event);
                     }
                 }
                 encoded = encoded_frames.recv(), if encoded_open => {
@@ -650,6 +703,16 @@ impl MediaActor {
                 let data = data.clone();
                 self.handle_signal(&from, data).await;
             }
+            RoomEvent::MediaState {
+                from,
+                camera,
+                ..
+            } => {
+                if !camera {
+                    let from = from.clone();
+                    self.remove_remote_video(&from);
+                }
+            }
             RoomEvent::RoomState(_) => {
                 self.cleanup_offline_peers().await;
                 self.send_media_state().await;
@@ -662,6 +725,15 @@ impl MediaActor {
             }
             RoomEvent::ConnectionState(ConnectionState::Closed | ConnectionState::Idle) => {
                 self.cleanup_all_peers().await;
+            }
+            RoomEvent::ConnectionState(ConnectionState::Reconnecting) => {
+                // Peer connections may survive a signalling reconnect, but
+                // stale frames must be released so the UI shows waiting state
+                // until fresh video is decoded.
+                if !self.remote_videos.is_empty() {
+                    self.remote_videos.clear();
+                    self.publish_remote_videos();
+                }
             }
             _ => {}
         }
@@ -700,15 +772,21 @@ impl MediaActor {
         for user_id in user_ids {
             self.remove_peer(&user_id).await;
         }
+        if !self.remote_videos.is_empty() {
+            self.remote_videos.clear();
+            self.publish_remote_videos();
+        }
     }
 
     async fn remove_peer(&mut self, user_id: &str) {
         if let Some(entry) = self.peers.remove(user_id) {
             entry.forward_task.abort();
+            entry.remote_video_task.abort();
             entry.peer.close().await;
             self.sync_peer_snapshots();
             self.publish_snapshot();
         }
+        self.remove_remote_video(user_id);
     }
 
     fn sync_peer_snapshots(&mut self) {
@@ -758,6 +836,23 @@ impl MediaActor {
                 }
             }
         });
+        let mut remote_video_rx = peer.subscribe_remote_video();
+        let remote_video_tx = self.remote_video_event_tx.clone();
+        let remote_video_owner = user_id.to_string();
+        let remote_video_task = tokio::spawn(async move {
+            while remote_video_rx.changed().await.is_ok() {
+                let frame = remote_video_rx.borrow_and_update().clone();
+                if remote_video_tx
+                    .send(PeerRemoteVideoEvent {
+                        user_id: remote_video_owner.clone(),
+                        frame,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         let pending_candidates = self
             .orphan_candidates
             .remove(user_id)
@@ -765,6 +860,7 @@ impl MediaActor {
         Ok(PeerEntry {
             peer,
             forward_task,
+            remote_video_task,
             signaling_state: SignalingState::Stable,
             connection_state: PeerConnectionState::New,
             ice_connection_state: IceConnectionState::New,
@@ -1062,6 +1158,9 @@ impl MediaActor {
                     });
                     self.sync_peer_snapshots();
                     self.publish_snapshot();
+                }
+                if matches!(state, PeerConnectionState::Failed | PeerConnectionState::Closed) {
+                    self.remove_remote_video(&user_id);
                 }
                 if restart {
                     self.restart_ice(&user_id).await;

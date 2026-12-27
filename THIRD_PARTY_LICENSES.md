@@ -94,6 +94,11 @@ Repository: https://github.com/snapview/tokio-tungstenite
 License: MIT OR Apache-2.0
 Repository: https://github.com/tauri-apps/tray-icon
 
+## vp8-decoder 0.1.3
+License: (MIT OR Apache-2.0) AND BSD-3-Clause
+Authors: Alakazam Labs
+Repository: https://github.com/AlakazamLabs/vp8
+
 ## vp8-encoder 0.1.3
 License: (MIT OR Apache-2.0) AND BSD-3-Clause
 Authors: Alakazam Labs
