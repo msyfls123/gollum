@@ -369,7 +369,7 @@ Preview 与 Encoder 不共用同一个队列：
 ### 5.5 编解码
 
 - **已确认**：第一版视频编码使用 **VP8**，音频编码使用 **Opus**。两者浏览器普遍支持、免专利费、互通与许可风险低，适合作为 CallRoom 的首版 codec。
-- **M2 实际实现**：VP8 编码采用纯 Rust `vp8-encoder 0.1.3`（`gollum-media` 的 `vp8` feature，`Vp8Encoder`）。输入 BGRA32 转为 limited-range BT.601 I420 后实时编码；首帧强制关键帧、关键帧间隔 `fps * 2`（约 2 秒，便于首帧丢失或重协商后快速恢复）、支持 `request_keyframe()` 与 `set_bitrate()`；不引入 `libvpx`/`env-libvpx-sys` 或 pkg-config，显著降低 macOS/Windows 构建与 CI 依赖复杂度。
+- **M2 实际实现**：VP8 编码采用纯 Rust `vp8-encoder 0.1.3`（`gollum-media` 的 `vp8` feature，`Vp8Encoder`）。输入 BGRA32 转为 limited-range BT.601 I420 后实时编码；首帧强制关键帧、关键帧间隔 `fps * 2`（约 2 秒，便于首帧丢失或重协商后快速恢复）、支持 `request_keyframe()` 与 `set_bitrate()`；码率控制上限设为目标的 3 倍，避免大关键帧/瞬时码率波动触发整帧丢弃导致画面冻结。`gollum-call` 编码线程从连续帧的微秒时间戳估算实际采集帧率（`frame_fps` 兼容基于帧的时间基），并在帧率明显变化时通过 `set_fps()` 更新编码器，避免把相机微秒时间戳误判为 60fps。不引入 `libvpx`/`env-libvpx-sys` 或 pkg-config，显著降低 macOS/Windows 构建与 CI 依赖复杂度。
 - 媒体引擎与 codec 的组合固定为：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8；MediaEngine 同时注册 Opus（payload 111，48kHz/2ch）以便浏览器 offer 的音频 m-line 可协商为 receive-only，但 M2 不采集、解码或播放音频。
 - 编解码适配层规划为独立模块，不把 codec 对象放进 UI 或 `VideoFrame`：
   - 视频编码输入 `VideoFrame`，输出 `EncodedVideoFrame`（包含 keyframe 标记）；
@@ -431,6 +431,21 @@ CameraSource -> VideoFrame
 - 渲染使用 latest-frame 语义：解码/渲染慢时丢旧帧，避免延迟累积。
 - 每个远端 Peer 的渲染/解码资源在 `participant-left`、重连、Peer 失败或房间关闭时显式释放。
 - 无远端画面/摄像头关闭时展示 `avatar_for` 生成的圆形头像和 email（复用现有 `gollum-core` 头像算法与 `apps/desktop/src/elements` 的 `default_avatar`）。
+
+### 5.8.1 本地预览渲染路径与性能分析（补充结论）
+
+当前本地预览实现（`apps/desktop/src/views/call.rs` + `apps/desktop/src/business/media.rs`）：
+
+- `CallView::render_preview` 使用 `img(Arc<RenderImage>).size_full().object_fit(ObjectFit::Contain)` 绘制。
+- 采集线程产出 BGRA `VideoFrame` 后，`MediaService` 的预览任务在后台执行 `preview_image_from_frame`：`frame.data.to_vec()`（640×480 约 1.2MB，960×720 约 2.76MB）+ `image::RgbaImage::from_raw` + `RenderImage::new`，每帧生成新的 `ImageId`。
+- GPUI `Img::paint` 调用 `window.paint_image`，因 `ImageId` 每帧变化会持续 cache miss；超过 512px 的大帧走 Metal dedicated texture：每帧创建/上传整帧纹理（`replaceRegion`），旧 `RenderImage` 释放后回收纹理。
+
+结论：
+
+- `canvas` 只是 GPUI 的低层绘制入口；若其中仍调用 `window.paint_image`，纹理上传/每帧新建 `RenderImage` 的路径不变，收益主要集中在少量元素/布局开销，对视频预览性能提升有限，不作为主要优化方向。
+- `PaintSurface` 是真正有价值的视频帧渲染路径，但 GPUI 0.3.0 仅在 macOS/iOS 提供 `Window::paint_surface`（`PaintSurface` 持有 `CVPixelBuffer`），且 Metal renderer 只接受 `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`（NV12），通过 `CVMetalTextureCache` 零拷贝采样 Y/CbCr 平面：可避免 BGRA `RenderImage` 拷贝、sprite atlas 纹理上传和每帧纹理重建。
+- 使用 `PaintSurface` 需要采集层能提供/写入 NV12 `CVPixelBuffer`（最好使用池化 buffer；当前链路为 MJPEG/相机帧 → BGRA，直接 BGRA→NV12 仍有 CPU 转换），并需要 macOS 平台依赖；Windows 在 GPUI 0.3.0 没有对应 API，需要保留 `img` 回退或后续另接原生表面。
+- 因此当前阶段不切换预览渲染方案；后续优先做低风险优化（如 Calls 视图不可见时暂停预览转换、预览按展示尺寸缩放），并把 `PaintSurface`/跨平台视频表面抽象放到 M3 远端视频渲染阶段统一设计。
 
 ### 5.9 音频（规划）
 

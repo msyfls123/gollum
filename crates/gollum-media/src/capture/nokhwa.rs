@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use image::GenericImageView;
 use nokhwa::pixel_format::RgbAFormat;
 use nokhwa::utils::{
     ApiBackend, CameraFormat, CameraIndex, CameraInfo, FrameFormat, RequestedFormat,
@@ -238,12 +239,16 @@ impl CameraSource for NokhwaSource {
             .map_err(|error| {
                 CaptureError::InvalidFrame(format!("Unable to decode MJPEG frame: {error}"))
             })?;
-            let rgba = decoded.to_rgba8();
-            let (decoded_width, decoded_height) = rgba.dimensions();
+            let (decoded_width, decoded_height) = decoded.dimensions();
             width = decoded_width;
             height = decoded_height;
-            let raw = rgba.into_raw();
-            rgba_bytes_to_bgra(&raw)
+            match decoded {
+                image::DynamicImage::ImageRgb8(image) => rgb_bytes_to_bgra(image.as_raw()),
+                image::DynamicImage::ImageRgba8(image) => {
+                    rgba_bytes_to_bgra(image.as_raw())
+                }
+                other => rgba_bytes_to_bgra(other.to_rgba8().as_raw()),
+            }
         } else {
             let expected = (width as usize)
                 .checked_mul(height as usize)
@@ -284,9 +289,24 @@ impl CameraSource for NokhwaSource {
 }
 
 fn rgba_bytes_to_bgra(rgba: &[u8]) -> Vec<u8> {
-    let mut bgra = Vec::with_capacity(rgba.len());
-    for pixel in rgba.chunks_exact(4) {
-        bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+    let mut bgra = vec![0u8; rgba.len()];
+    for (dst, src) in bgra.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+        dst[0] = src[2];
+        dst[1] = src[1];
+        dst[2] = src[0];
+        dst[3] = src[3];
+    }
+    bgra
+}
+
+fn rgb_bytes_to_bgra(rgb: &[u8]) -> Vec<u8> {
+    let pixels = rgb.len() / 3;
+    let mut bgra = vec![0u8; pixels * 4];
+    for (dst, src) in bgra.chunks_exact_mut(4).zip(rgb.chunks_exact(3)) {
+        dst[0] = src[2];
+        dst[1] = src[1];
+        dst[2] = src[0];
+        dst[3] = 255;
     }
     bgra
 }
@@ -420,6 +440,15 @@ mod tests {
         assert_eq!(
             rgba_bytes_to_bgra(&rgba),
             vec![30, 20, 10, 255, 60, 50, 40, 128]
+        );
+    }
+
+    #[test]
+    fn converts_rgb_to_bgra() {
+        let rgb = [10_u8, 20, 30, 40, 50, 60];
+        assert_eq!(
+            rgb_bytes_to_bgra(&rgb),
+            vec![30, 20, 10, 255, 60, 50, 40, 255]
         );
     }
 

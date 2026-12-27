@@ -18,3 +18,33 @@ gpui-pre = { path = "vendor/gpui-pre" }
 # build/link times fast.
 [profile.dev]
 debug = 0
+
+# Keep the media hot path responsive in `cargo run`: MJPEG decoding, camera
+# pixel conversion, and pure-Rust VP8 encoding are CPU-bound and would run at
+# unoptimized speeds otherwise. Only these crates are optimized so incremental
+# workspace builds stay fast.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.zune-core]
+opt-level = 3
+
+[profile.dev.package.nokhwa]
+opt-level = 2
+
+[profile.dev.package.nokhwa-core]
+opt-level = 2
+
+[profile.dev.package.vp8-encoder]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.vp8-decoder]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.gollum-media]
+opt-level = 2

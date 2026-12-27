@@ -19,6 +19,7 @@ pub struct Vp8Encoder {
     width: u32,
     height: u32,
     fps: u32,
+    bitrate_bps: u32,
     next_pts: u64,
     first_frame: bool,
     keyframe_requested: bool,
@@ -50,13 +51,18 @@ impl Vp8Encoder {
             return Err(MediaError::InvalidFormat("bitrate must be non-zero"));
         }
 
-        let encoder_config = EncoderConfig::new(
+        let mut encoder_config = EncoderConfig::new(
             config.width,
             config.height,
             config.fps,
             config.bitrate_bps,
         )
         .with_keyframe_interval(Some(config.fps.saturating_mul(2).max(1)));
+        // Leave generous headroom above the target bitrate: the pure-Rust
+        // rate control drops whole frames when it exceeds its ceiling, so a
+        // large keyframe or transient burst should raise the quantizer
+        // instead of freezing the video stream.
+        encoder_config.max_bitrate_bps = config.bitrate_bps.saturating_mul(3);
         let encoder = Encoder::new(encoder_config).map_err(map_encode_error)?;
 
         Ok(Self {
@@ -64,6 +70,7 @@ impl Vp8Encoder {
             width: config.width,
             height: config.height,
             fps: config.fps,
+            bitrate_bps: config.bitrate_bps,
             next_pts: 0,
             first_frame: true,
             keyframe_requested: false,
@@ -81,6 +88,20 @@ impl Vp8Encoder {
 
     pub fn fps(&self) -> u32 {
         self.fps
+    }
+
+    /// Updates the target frame rate used by rate control and output
+    /// timestamps.
+    pub fn set_fps(&mut self, fps: u32) -> Result<(), MediaError> {
+        if fps == 0 {
+            return Err(MediaError::InvalidFormat("frame rate must be non-zero"));
+        }
+        if self.fps == fps {
+            return Ok(());
+        }
+        self.fps = fps;
+        self.encoder.set_rates(self.bitrate_bps, fps);
+        Ok(())
     }
 
     /// Requests a keyframe for the next encoded frame.
@@ -318,5 +339,25 @@ mod tests {
 
         encoder.set_bitrate(150_000).unwrap();
         assert!(encoder.encode(&frame).unwrap().is_some());
+    }
+
+    #[test]
+    fn updates_frame_rate_for_timestamps_and_rate_control() {
+        let config = VideoEncodingConfig {
+            codec: VideoCodec::Vp8,
+            width: 64,
+            height: 64,
+            fps: 30,
+            bitrate_bps: 300_000,
+        };
+        let mut encoder = Vp8Encoder::new(config).unwrap();
+        let frame = bgra_frame(64, 64, 128);
+
+        encoder.encode(&frame).unwrap().expect("first frame");
+        encoder.set_fps(24).unwrap();
+        assert_eq!(encoder.fps(), 24);
+        let next = encoder.encode(&frame).unwrap().expect("frame after fps change");
+        assert_eq!(next.timestamp, MediaTimestamp::new(1, 1, 24));
+        assert!(encoder.set_fps(0).is_err());
     }
 }

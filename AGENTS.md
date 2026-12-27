@@ -188,6 +188,7 @@ Production API contract (see `docs/auth.md` for full details):
 ## Engineering Conventions
 
 - Keep changes minimal and focused; preserve existing behavior unless the task requires changing it.
+- Root `Cargo.toml` `[profile.dev.package.*]` optimizes the CPU-bound media hot path (`image`/`zune-jpeg`, `nokhwa`, `vp8-encoder`/`vp8-decoder`, `gollum-media`) in debug builds so `cargo run` can encode camera frames in realtime; keep these overrides unless replacing the capture/codec stack.
 - Follow existing module patterns and naming in `crates/gollum-auth/src/` and `crates/gollum-storage/src/`; desktop-only UI/adapters belong under `apps/desktop/src/` (`common`, `business`, `app`, `views`, `elements`), and shared GPUI-free domain logic belongs under `crates/`.
 - Put GPUI views in `apps/desktop/src/views/` and reusable GPUI elements in `apps/desktop/src/elements/`; prefer existing `gpui-kit` components over custom implementations.
 - All user-visible text must be English: UI labels, buttons, placeholders, menu items, validation messages, error messages, and window titles. `docs/auth.md`, `docs/router.md`, `docs/setting.md`, and `docs/multi-account.md` are Chinese; `AGENTS.md` is English.

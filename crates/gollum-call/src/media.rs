@@ -1321,13 +1321,39 @@ fn sample_duration(frame: &EncodedVideoFrame) -> Duration {
 fn frame_fps(frame: &VideoFrame) -> u32 {
     let timestamp = frame.timestamp;
     if timestamp.time_base_num > 0
-        && timestamp.time_base_den > timestamp.time_base_num
+        && timestamp.time_base_den >= timestamp.time_base_num
         && timestamp.time_base_den % timestamp.time_base_num == 0
     {
-        (timestamp.time_base_den / timestamp.time_base_num).clamp(1, 60)
-    } else {
-        24
+        let fps = timestamp.time_base_den / timestamp.time_base_num;
+        if (1..=60).contains(&fps) {
+            return fps;
+        }
     }
+    30
+}
+
+/// Estimates the input frame rate from consecutive camera timestamps using an
+/// exponential moving average. Camera frames carry microsecond timestamps
+/// instead of a `1/fps` time base, so the worker updates the encoder rate
+/// control once real frame pacing is observed.
+fn update_fps_estimate(
+    last_micros: &mut Option<u64>,
+    average_delta_micros: &mut Option<f64>,
+    frame: &VideoFrame,
+) -> Option<u32> {
+    let current_micros = frame.timestamp.as_micros()?;
+    let previous_micros = last_micros.replace(current_micros);
+    let delta = current_micros.checked_sub(previous_micros?)?;
+    if !(5_000..=500_000).contains(&delta) {
+        return None;
+    }
+    let delta = delta as f64;
+    let average = match *average_delta_micros {
+        Some(previous) => previous * 0.8 + delta * 0.2,
+        None => delta,
+    };
+    *average_delta_micros = Some(average);
+    Some(((1_000_000.0 / average).round() as u32).clamp(1, 60))
 }
 
 /// Selects a conservative bitrate target based on the frame's short side,
@@ -1354,6 +1380,8 @@ fn spawn_encoder_worker(
         .name("gollum-vp8-encoder".to_string())
         .spawn(move || {
             let mut encoder: Option<Vp8Encoder> = None;
+            let mut last_micros: Option<u64> = None;
+            let mut average_delta_micros: Option<f64> = None;
             while let Ok(frame) = raw_rx.recv() {
                 if encoder.is_none() {
                     let config = VideoEncodingConfig {
@@ -1378,6 +1406,14 @@ fn spawn_encoder_worker(
                 let Some(active) = encoder.as_mut() else {
                     continue;
                 };
+                if let Some(fps) =
+                    update_fps_estimate(&mut last_micros, &mut average_delta_micros, &frame)
+                    && fps.abs_diff(active.fps()) >= 2
+                    && let Err(error) = active.set_fps(fps)
+                {
+                    let _ = out.blocking_send(EncoderOutput::Error(error));
+                    return;
+                }
                 if frame.width != active.width() || frame.height != active.height() {
                     continue;
                 }
@@ -1520,5 +1556,40 @@ mod tests {
             keyframe: true,
         };
         assert_eq!(sample_duration(&frame), Duration::from_nanos(33_333_333));
+    }
+
+    #[test]
+    fn fps_detection_uses_frame_time_bases_and_microsecond_deltas() {
+        let frame = |timestamp| VideoFrame {
+            data: Arc::from(vec![0_u8; 4]),
+            width: 1,
+            height: 1,
+            format: gollum_media::core::PixelFormat::Bgra32,
+            timestamp,
+        };
+
+        let frame_based = frame(gollum_media::core::MediaTimestamp::new(0, 1, 24));
+        assert_eq!(frame_fps(&frame_based), 24);
+
+        let micro_at = |micros| {
+            frame(gollum_media::core::MediaTimestamp::new(
+                micros,
+                1,
+                1_000_000,
+            ))
+        };
+        assert_eq!(frame_fps(&micro_at(0)), 30);
+
+        let mut last = None;
+        let mut average = None;
+        assert_eq!(update_fps_estimate(&mut last, &mut average, &micro_at(0)), None);
+        assert_eq!(
+            update_fps_estimate(&mut last, &mut average, &micro_at(41_667)),
+            Some(24)
+        );
+        assert_eq!(
+            update_fps_estimate(&mut last, &mut average, &micro_at(83_334)),
+            Some(24)
+        );
     }
 }
