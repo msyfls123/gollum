@@ -75,6 +75,12 @@ Authors: Jonas Schievink <jonasschievink@gmail.com>, oyvindln <oyvindln@users.no
 Copyright: Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
 Repository: https://github.com/oyvindln/adler2
 
+## aead 0.6.1
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2019-2026 The RustCrypto Project Developers; Copyright (c) 2019 MobileCoin, LLC
+Repository: https://github.com/RustCrypto/traits
+
 ## aes 0.9.4
 License: MIT OR Apache-2.0
 Authors: RustCrypto Developers
@@ -248,6 +254,23 @@ Repository: https://github.com/askama-rs/askama
 License: MIT OR Apache-2.0
 Copyright: Copyright 2017-2020 Dirkjan Ochtman; Copyright (c) 2017-2020 Dirkjan Ochtman
 Repository: https://github.com/askama-rs/askama
+
+## asn1-rs 0.7.2
+License: MIT OR Apache-2.0
+Authors: Pierre Chifflier <chifflier@wzdftpd.net>
+Copyright: Copyright (c) 2017 Pierre Chifflier
+Repository: https://github.com/rusticata/asn1-rs.git
+
+## asn1-rs-derive 0.6.0
+License: MIT OR Apache-2.0
+Authors: Pierre Chifflier <chifflier@wzdftpd.net>
+Copyright: Copyright (c) 2017 Pierre Chifflier
+Repository: https://github.com/rusticata/asn1-rs.git
+
+## asn1-rs-impl 0.2.0
+License: MIT/Apache-2.0
+Authors: Pierre Chifflier <chifflier@wzdftpd.net>
+Repository: https://github.com/rusticata/asn1-rs.git
 
 ## async-broadcast 0.7.2
 License: MIT OR Apache-2.0
@@ -540,6 +563,18 @@ Authors: Nick Fitzgerald <fitzgen@gmail.com>
 Copyright: Copyright (c) 2019 Nick Fitzgerald
 Repository: https://github.com/fitzgen/bumpalo
 
+## bytecheck 0.8.3
+License: MIT
+Authors: David Koloski <djkoloski@gmail.com>
+Copyright: Copyright 2023 David Koloski
+Repository: https://github.com/rkyv/bytecheck
+
+## bytecheck_derive 0.8.3
+License: MIT
+Authors: David Koloski <djkoloski@gmail.com>
+Copyright: Copyright 2020 David Koloski
+Repository: https://github.com/rkyv/bytecheck
+
 ## bytemuck 1.25.2
 License: Zlib OR Apache-2.0 OR MIT
 Authors: Lokathor <zefria@gmail.com>
@@ -615,6 +650,12 @@ Repository: https://github.com/mozilla/cbindgen
 License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2014 Alex Crichton
 Repository: https://github.com/rust-lang/cc-rs
+
+## ccm 0.6.1
+License: Apache-2.0 OR MIT
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2020-2026 The RustCrypto Project Developers
+Repository: https://github.com/RustCrypto/AEADs
 
 ## cexpr 0.6.0
 License: Apache-2.0/MIT
@@ -839,6 +880,23 @@ Authors: RustCrypto Developers
 Copyright: Copyright (c) 2020-2026 The RustCrypto Project Developers
 Repository: https://github.com/RustCrypto/utils
 
+## crc 3.4.0
+License: MIT OR Apache-2.0
+Authors: Rui Hu <code@mrhooray.com>, Akhil Velagapudi <4@4khil.com>
+Copyright: Copyright (c) 2017 crc-rs Developers
+Repository: https://github.com/mrhooray/crc-rs.git
+
+## crc-catalog 2.5.0
+License: MIT OR Apache-2.0
+Authors: Akhil Velagapudi <akhilvelagapudi@gmail.com>
+Repository: https://github.com/akhilles/crc-catalog.git
+
+## crc32c 0.6.9
+License: MIT OR Apache-2.0
+Authors: Zack Owens
+Copyright: Copyright (c) 2017-2025 Zack Owens
+Repository: https://github.com/zowens/crc32c
+
 ## crc32fast 1.5.6
 License: MIT OR Apache-2.0
 Authors: Sam Rijs <srijs@airpost.net>, Alex Crichton <alex@alexcrichton.com>
@@ -888,6 +946,12 @@ License: Apache-2.0 OR MIT
 Authors: Matt Mastracci <matthew@mastracci.com>
 Repository: https://github.com/mmastrac/linktime
 
+## ctr 0.10.1
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Copyright: Copyright (c) 2018-2022 RustCrypto Developers; Copyright (c) 2018 Artyom Pavlov
+Repository: https://github.com/RustCrypto/block-modes
+
 ## ctutils 0.4.9
 License: Apache-2.0 OR MIT
 Authors: RustCrypto Developers
@@ -922,6 +986,12 @@ License: MIT OR Apache-2.0
 Authors: Simon Sapin <simon.sapin@exyr.org>
 Copyright: Copyright (c) 2013-2025 The rust-url developers
 Repository: https://github.com/servo/rust-url
+
+## der-parser 10.0.0
+License: MIT OR Apache-2.0
+Authors: Pierre Chifflier <chifflier@wzdftpd.net>
+Copyright: Copyright (c) 2017 Pierre Chifflier
+Repository: https://github.com/rusticata/der-parser.git
 
 ## deranged 0.5.9
 License: MIT OR Apache-2.0
@@ -2535,6 +2605,18 @@ License: Apache-2.0 OR MIT
 Authors: Henri Sivonen <hsivonen@hsivonen.fi>
 Repository: https://github.com/hsivonen/multiversion_no_op
 
+## munge 0.4.7
+License: MIT
+Authors: David Koloski <djkoloski@gmail.com>
+Copyright: Copyright 2024 David Koloski
+Repository: https://github.com/djkoloski/munge
+
+## munge_macro 0.4.7
+License: MIT
+Authors: David Koloski <djkoloski@gmail.com>
+Copyright: Copyright 2024 David Koloski
+Repository: https://github.com/djkoloski/munge
+
 ## naga 30.0.2
 License: MIT OR Apache-2.0
 Authors: gfx-rs developers
@@ -2579,6 +2661,11 @@ License: MIT
 Authors: Matt Brubeck <mbrubeck@limpet.net>, Jonathan Reem <jonathan.reem@gmail.com>
 Copyright: Copyright (c) 2015 Jonathan Reem
 Repository: https://github.com/mbrubeck/rust-debug-unreachable
+
+## nix 0.31.4
+License: MIT
+Copyright: Copyright (c) 2015 Carl Lerche + nix-rust Authors
+Repository: https://github.com/nix-rust/nix
 
 ## no_std_io2 0.9.4
 License: Apache-2.0 OR MIT
@@ -2859,6 +2946,12 @@ License: Apache-2.0 OR MIT
 Copyright: Copyright (c) 2015 The Gimli Developers
 Repository: https://github.com/gimli-rs/object
 
+## oid-registry 0.8.1
+License: MIT OR Apache-2.0
+Authors: Pierre Chifflier <chifflier@wzdftpd.net>
+Copyright: Copyright (c) 2017 Pierre Chifflier
+Repository: https://github.com/rusticata/oid-registry.git
+
 ## once_cell 1.21.4
 License: MIT OR Apache-2.0
 Authors: Aleksey Kladov <aleksey.kladov@gmail.com>
@@ -2979,6 +3072,12 @@ License: Apache-2.0/MIT
 Authors: Nick Fitzgerald <fitzgen@gmail.com>
 Copyright: Copyright (c) 2015 The Rust Project Developers
 Repository: https://github.com/fitzgen/peeking_take_while
+
+## pem 4.0.1
+License: MIT
+Authors: Jonathan Creekmore <jonathan@thecreekmores.org>
+Copyright: Copyright (c) 2016 Jonathan Creekmore
+Repository: https://github.com/jcreekmore/pem-rs.git
 
 ## percent-encoding 2.3.2
 License: MIT OR Apache-2.0
@@ -3201,6 +3300,18 @@ License: MIT OR Apache-2.0
 Authors: Philip Degarmo <aclysma@gmail.com>
 Repository: https://github.com/aclysma/profiling
 
+## ptr_meta 0.3.2
+License: MIT
+Authors: David Koloski <djkoloski@gmail.com>
+Copyright: Copyright 2021 David Koloski
+Repository: https://github.com/rkyv/ptr_meta
+
+## ptr_meta_derive 0.3.2
+License: MIT
+Authors: David Koloski <djkoloski@gmail.com>
+Copyright: Copyright 2021 David Koloski
+Repository: https://github.com/rkyv/ptr_meta
+
 ## pxfm 0.2.3
 License: BSD-3-Clause OR Apache-2.0
 Authors: Radzivon Bartoshyk
@@ -3239,6 +3350,11 @@ License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2018 The quinn Developers
 Repository: https://github.com/quinn-rs/quinn
 
+## quinn-udp 0.6.3
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2018 The quinn Developers
+Repository: https://github.com/quinn-rs/quinn
+
 ## quote 1.0.47
 License: MIT OR Apache-2.0
 Authors: David Tolnay <dtolnay@gmail.com>
@@ -3251,6 +3367,12 @@ Repository: https://github.com/r-efi/r-efi
 ## r-efi 7.2.0
 License: MIT OR Apache-2.0 OR LGPL-2.1-or-later
 Repository: https://github.com/r-efi/r-efi
+
+## rancor 0.1.3
+License: MIT
+Authors: David Koloski <djkoloski@gmail.com>
+Copyright: Copyright 2023 David Koloski
+Repository: https://github.com/rkyv/rancor
 
 ## rand 0.10.5
 License: MIT OR Apache-2.0
@@ -3350,6 +3472,11 @@ License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2010 The Rust Project Developers
 Repository: https://github.com/rayon-rs/rayon
 
+## rcgen 0.14.12
+License: MIT OR Apache-2.0
+Copyright: Copyright (c) 2019-2026 est31 <MTest31@outlook.com> and contributors
+Repository: https://github.com/rustls/rcgen
+
 ## read-fonts 0.37.0
 License: MIT OR Apache-2.0
 Copyright: Copyright 2019 Colin Rothfels; Copyright (c) 2019 Colin Rothfels
@@ -3406,6 +3533,12 @@ Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
 Copyright: Copyright (c) 2014 The Rust Project Developers
 Repository: https://github.com/rust-lang/regex
 
+## rend 0.5.4
+License: MIT
+Authors: David Koloski <djkoloski@gmail.com>
+Copyright: Copyright 2021 David Koloski
+Repository: https://github.com/djkoloski/rend
+
 ## renderdoc-sys 1.1.0
 License: MIT OR Apache-2.0
 Authors: Eyal Kalderon <ebkalderon@gmail.com>
@@ -3445,6 +3578,18 @@ License: Apache-2.0 AND ISC
 Copyright: Copyright 2015-2025 Brian Smith.; Copyright (c) 2009 The Go Authors. All rights reserved.
 Repository: https://github.com/briansmith/ring
 
+## rkyv 0.8.18
+License: MIT
+Authors: David Koloski <djkoloski@gmail.com>
+Copyright: Copyright 2021 David Koloski
+Repository: https://github.com/rkyv/rkyv
+
+## rkyv_derive 0.8.18
+License: MIT
+Authors: David Koloski <djkoloski@gmail.com>
+Copyright: Copyright 2021 David Koloski
+Repository: https://github.com/rkyv/rkyv
+
 ## robust 1.2.0
 License: MIT OR Apache-2.0
 Authors: The Spade Developers, The GeoRust Developers
@@ -3473,6 +3618,87 @@ Repository: https://github.com/RazrFalcon/roxmltree
 License: MIT OR Apache-2.0
 Authors: Stefan Altmayer <stoeoef@gmail.com>, The Georust Developers <mods@georust.org>
 Repository: https://github.com/georust/rstar
+
+## rtc 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Copyright: Copyright (c) 2021 WebRTC.rs
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-crypto 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-datachannel 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-dtls 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-ice 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-interceptor 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-mdns 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-media 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-rtcp 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-rtp 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-sctp 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-sdp 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-shared 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-srtp 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-stun 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
+
+## rtc-turn 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Repository: https://github.com/webrtc-rs/rtc
 
 ## rust-embed 8.14.0
 License: MIT
@@ -3526,6 +3752,12 @@ Repository: https://github.com/rust-lang/rustc-hash
 License: MIT OR Apache-2.0
 Copyright: Copyright (c) 2016 The Rust Project Developers
 Repository: https://github.com/djc/rustc-version-rs
+
+## rusticata-macros 4.1.0
+License: MIT/Apache-2.0
+Authors: Pierre Chifflier <chifflier@wzdftpd.net>
+Copyright: Copyright (c) 2017 Pierre Chifflier
+Repository: https://github.com/rusticata/rusticata-macros.git
 
 ## rustix 0.38.44
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
@@ -3581,6 +3813,12 @@ License: Unlicense/MIT
 Authors: Andrew Gallant <jamslam@gmail.com>
 Copyright: Copyright (c) 2017 Andrew Gallant
 Repository: https://github.com/BurntSushi/same-file
+
+## sansio 1.0.1
+License: MIT/Apache-2.0
+Authors: Rain Liu <y@liu.mx>
+Copyright: Copyright (c) 2021 WebRTC.rs
+Repository: https://github.com/webrtc-rs/sansio
 
 ## schannel 0.1.31
 License: MIT
@@ -3963,6 +4201,12 @@ Authors: Peter Glotfelty <peter.glotfelty@microsoft.com>
 Copyright: Copyright (c) 2019 Peter Glotfelty
 Repository: https://github.com/Peternator7/strum
 
+## substring 1.4.5
+License: MIT OR Apache-2.0
+Authors: Anders Evensen
+Copyright: Copyright (c) 2021 Anders Evensen
+Repository: https://github.com/Anders429/substring
+
 ## subtle 2.6.1
 License: BSD-3-Clause
 Authors: Isis Lovecruft <isis@patternsinthevoid.net>, Henry de Valence <hdevalence@hdevalence.ca>
@@ -4004,6 +4248,12 @@ Repository: https://github.com/dtolnay/syn
 License: Apache-2.0
 Authors: Actyx AG <developer@actyx.io>
 Repository: https://github.com/Actyx/sync_wrapper
+
+## synstructure 0.13.2
+License: MIT
+Authors: Nika Layzell <nika@thelayzells.com>
+Copyright: Copyright 2016 Nika Layzell
+Repository: https://github.com/mystor/synstructure
 
 ## synstructure 0.14.0
 License: MIT
@@ -4517,6 +4767,18 @@ Authors: Sergio Benitez <sb@sergio.bz>
 Copyright: Copyright (c) 2017-2018 Sergio Benitez
 Repository: https://github.com/SergioBenitez/version_check
 
+## vp8-decoder 0.1.3
+License: (MIT OR Apache-2.0) AND BSD-3-Clause
+Authors: Alakazam Labs
+Copyright: Copyright (c) 2026 Alakazam Labs; Copyright (c) 2010, 2011, Google Inc.  All rights reserved.
+Repository: https://github.com/AlakazamLabs/vp8
+
+## vp8-encoder 0.1.3
+License: (MIT OR Apache-2.0) AND BSD-3-Clause
+Authors: Alakazam Labs
+Copyright: Copyright (c) 2026 Alakazam Labs; Copyright (c) 2010, 2011, Google Inc.  All rights reserved.
+Repository: https://github.com/AlakazamLabs/vp8
+
 ## vswhom 0.1.0
 License: MIT
 Authors: nabijaczleweli <nabijaczleweli@gmail.com>
@@ -4661,6 +4923,12 @@ Repository: https://github.com/rustls/webpki-roots
 ## webpki-roots 1.0.12
 License: CDLA-Permissive-2.0
 Repository: https://github.com/rustls/webpki-roots
+
+## webrtc 0.21.5
+License: MIT/Apache-2.0
+Authors: Rain Liu <yliu@webrtc.rs>
+Copyright: Copyright (c) 2021 WebRTC.rs
+Repository: https://github.com/webrtc-rs/webrtc
 
 ## weedle2 5.0.0
 License: MIT
@@ -5120,6 +5388,12 @@ Authors: Uli Schlachter <psychon@znc.in>, Eduardo Sánchez Muñoz <eduardosm-dev
 Copyright: Copyright 2019 x11rb Contributers
 Repository: https://github.com/psychon/x11rb
 
+## x509-parser 0.18.1
+License: MIT OR Apache-2.0
+Authors: Pierre Chifflier <chifflier@wzdftpd.net>
+Copyright: Copyright (c) 2017 Pierre Chifflier
+Repository: https://github.com/rusticata/x509-parser.git
+
 ## xcb 1.7.1
 License: MIT
 Authors: Remi Thebault <remi.thebault@gmail.com>
@@ -5178,6 +5452,12 @@ License: MIT
 Authors: Kagami Hiiragi <kagami@genshiken.org>
 Copyright: Copyright (c) 2015-2019 PistonDevelopers; Copyright (c) 2019 image-rs contributors
 Repository: https://github.com/image-rs/y4m.git
+
+## yasna 0.6.0
+License: MIT OR Apache-2.0
+Authors: Masaki Hara <ackie.h.gmai@gmail.com>
+Copyright: Copyright (c) 2016 Masaki Hara
+Repository: https://github.com/qnighy/yasna.rs
 
 ## yazi 0.2.2
 License: Apache-2.0 OR MIT
@@ -5452,4 +5732,3 @@ Repository: https://github.com/z-galaxy/zbus/
 License: MIT
 Authors: Zeeshan Ali Khan <zeeshanak@gnome.org>, turbocooler <turbocooler@cocaine.ninja>
 Repository: https://github.com/z-galaxy/zbus/
-

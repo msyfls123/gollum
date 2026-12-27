@@ -41,13 +41,16 @@ pub struct MediaService {
     preview: Option<Arc<RenderImage>>,
     stats: CaptureStatsSnapshot,
     capture: Option<CaptureSession>,
+    frames_tx: tokio::sync::broadcast::Sender<VideoFrame>,
     generation: u64,
     events_task: Option<Task<()>>,
     preview_task: Option<Task<()>>,
+    frames_task: Option<Task<()>>,
 }
 
 impl MediaService {
     pub fn new() -> Self {
+        let (frames_tx, _) = tokio::sync::broadcast::channel(4);
         Self {
             devices: Vec::new(),
             devices_loaded: false,
@@ -60,10 +63,19 @@ impl MediaService {
             preview: None,
             stats: CaptureStatsSnapshot::default(),
             capture: None,
+            frames_tx,
             generation: 0,
             events_task: None,
             preview_task: None,
+            frames_task: None,
         }
+    }
+
+    /// Subscribes to raw captured frames for call encoding. Frames are
+    /// broadcast with latest-frame semantics: a slow receiver lags behind
+    /// without blocking capture.
+    pub fn subscribe_frames(&self) -> tokio::sync::broadcast::Receiver<VideoFrame> {
+        self.frames_tx.subscribe()
     }
 
     pub fn devices(&self) -> &[CameraDeviceInfo] {
@@ -199,6 +211,7 @@ impl MediaService {
         self.capture = Some(session);
         let mut events_rx = receiver.events;
         let mut preview_rx = receiver.preview;
+        let mut encoder_rx = receiver.encoder;
 
         let events_task = cx.spawn(async move |this, cx| {
             while let Some(event) = events_rx.recv().await {
@@ -254,6 +267,14 @@ impl MediaService {
             }
         });
         self.preview_task = Some(preview_task);
+
+        let frames_tx = self.frames_tx.clone();
+        let frames_task = cx.spawn(async move |_this, _cx| {
+            while let Some(frame) = encoder_rx.recv().await {
+                let _ = frames_tx.send(frame);
+            }
+        });
+        self.frames_task = Some(frames_task);
     }
 
     /// Stops the local camera preview and releases the camera.
@@ -282,6 +303,7 @@ impl MediaService {
     fn cancel_tasks(&mut self) {
         self.events_task = None;
         self.preview_task = None;
+        self.frames_task = None;
     }
 
     fn fail(&mut self, error: CaptureError, cx: &mut Context<Self>) {
@@ -331,6 +353,7 @@ impl Drop for MediaService {
     fn drop(&mut self) {
         self.events_task = None;
         self.preview_task = None;
+        self.frames_task = None;
         if let Some(capture) = self.capture.take() {
             stop_session_off_thread(capture);
         }

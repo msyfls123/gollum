@@ -173,6 +173,16 @@ impl RoomSession {
         self.send_command(RoomCommand::Ping { ts }).await
     }
 
+    /// Detaches the event stream from the session so a driver can `select!` on
+    /// incoming events while still sending commands through `&self`.
+    ///
+    /// After calling this, `recv`/`try_recv` on the session yield nothing;
+    /// drive the returned receiver instead.
+    pub fn take_events(&mut self) -> mpsc::UnboundedReceiver<RoomEvent> {
+        let (_, replacement) = mpsc::unbounded_channel();
+        std::mem::replace(&mut self.events, replacement)
+    }
+
     pub async fn recv(&mut self) -> Option<RoomEvent> {
         self.events.recv().await
     }

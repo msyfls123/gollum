@@ -7,6 +7,7 @@ pub mod views;
 pub use app::{controller, menu};
 #[cfg(target_os = "windows")]
 pub use app::tray;
+pub use business::call;
 pub use business::location;
 pub use business::media;
 pub use common::settings;

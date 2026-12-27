@@ -1,40 +1,162 @@
 use gpui::{
-    Anchor, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement, Render, StatefulInteractiveElement as _, Styled, StyledImage as _, Subscription,
-    Window, div, img, px, rgb,
+    Anchor, App, AppContext as _, AnyElement, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement,
+    ObjectFit, ParentElement, Render, StatefulInteractiveElement as _, Styled, StyledImage as _,
+    Subscription, Window, div, img, px, rgb,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
+    input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     spinner::Spinner,
+    switch::Switch,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 
+use gollum_call::{CallSnapshot, ConnectionState, PeerCallSnapshot};
+
 use crate::controller;
 use crate::media::{MediaService, MediaState};
 
-/// Calls route: local camera preview, the first milestone of CallRoom media.
+fn connection_label(state: ConnectionState) -> &'static str {
+    match state {
+        ConnectionState::Idle => "Idle",
+        ConnectionState::Joining => "Joining...",
+        ConnectionState::Connecting => "Connecting...",
+        ConnectionState::Connected => "Connected",
+        ConnectionState::Reconnecting => "Reconnecting...",
+        ConnectionState::Closed => "Closed",
+    }
+}
+
+fn candidate_label(candidate: gollum_call::CandidateType) -> &'static str {
+    match candidate {
+        gollum_call::CandidateType::Host => "host",
+        gollum_call::CandidateType::Srflx => "srflx",
+        gollum_call::CandidateType::Prflx => "prflx",
+        gollum_call::CandidateType::Relay => "relay",
+        gollum_call::CandidateType::Unknown => "unknown",
+    }
+}
+
+fn render_peer_stats(user_id: &str, peer: &PeerCallSnapshot) -> AnyElement {
+    let mut lines = vec![format!(
+        "Peer {user_id} · {} · ICE {} · signaling {} · polite {}",
+        peer.connection_state,
+        peer.ice_connection_state,
+        peer.signaling_state,
+        peer.polite,
+    )];
+    if let Some(stats) = &peer.stats {
+        if let Some(pair) = &stats.selected_pair {
+            lines.push(format!(
+                "Selected pair: {} -> {} · relay {} · RTT {:.2} ms · sent {} B · received {} B",
+                candidate_label(pair.local_type),
+                candidate_label(pair.remote_type),
+                pair.relay,
+                pair.current_round_trip_time * 1000.0,
+                pair.bytes_sent,
+                pair.bytes_received,
+            ));
+        }
+        if let Some(video) = &stats.outbound_video {
+            lines.push(format!(
+                "Outbound video: {} frames · {:.1} fps · {} bytes · {} packets",
+                video.frames_sent,
+                video.frames_per_second,
+                video.bytes_sent,
+                video.packets_sent,
+            ));
+        }
+        lines.push(format!(
+            "Transport: {} B sent · {} B received · remote packets {}",
+            stats.transport_bytes_sent, stats.transport_bytes_received, peer.remote_packets_received,
+        ));
+    } else {
+        lines.push(format!(
+            "Remote packets received: {}",
+            peer.remote_packets_received
+        ));
+    }
+
+    v_flex()
+        .gap_1()
+        .children(
+            lines
+                .into_iter()
+                .map(|line| div().text_xs().child(line)),
+        )
+        .into_any_element()
+}
+
+/// Calls route: local camera preview plus CallRoom room join and M2 status.
 pub struct CallView {
     media: Option<Entity<MediaService>>,
+    call: Option<Entity<crate::call::CallService>>,
+    room_input: Entity<InputState>,
+    password_input: Entity<InputState>,
+    join_error: Option<String>,
     _service_subscription: Option<Subscription>,
+    _call_subscription: Option<Subscription>,
     _release_subscription: Option<Subscription>,
+    _input_subscriptions: Vec<Subscription>,
 }
 
 impl CallView {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let media = controller::media_service(cx);
+        let call = controller::call_service(cx);
+        let room_input = cx.new(|cx| InputState::new(window, cx).placeholder("Room ID"));
+        let password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Password (optional)")
+                .masked(true)
+        });
+
         let service_subscription = media.as_ref().map(|media| {
-            cx.observe(media, |_this: &mut Self, _media, cx| {
+            cx.observe(media, |this: &mut Self, media, cx| {
+                let active = media.read(cx).is_capture_active();
+                if let Some(call) = this.call.clone() {
+                    call.update(cx, |service, cx| service.set_local_video(active, cx));
+                }
                 cx.notify();
             })
         });
+        let call_subscription = call.as_ref().map(|call| {
+            cx.observe(call, |_this: &mut Self, _call, cx| {
+                cx.notify();
+            })
+        });
+        let input_subscriptions = vec![
+            cx.subscribe_in(
+                &room_input,
+                window,
+                |this: &mut Self, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.join_call(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &password_input,
+                window,
+                |this: &mut Self, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.join_call(window, cx);
+                    }
+                },
+            ),
+        ];
         let release_subscription = Some(cx.on_release(|view: &mut Self, cx: &mut App| {
             if let Some(media) = view.media.clone() {
                 media.update(cx, |service, cx| service.release_preview(cx));
+            }
+            if let Some(call) = view.call.clone() {
+                call.update(cx, |service, cx| service.leave(cx));
             }
         }));
 
@@ -44,8 +166,14 @@ impl CallView {
 
         Self {
             media,
+            call,
+            room_input,
+            password_input,
+            join_error: None,
             _service_subscription: service_subscription,
+            _call_subscription: call_subscription,
             _release_subscription: release_subscription,
+            _input_subscriptions: input_subscriptions,
         }
     }
 
@@ -70,6 +198,48 @@ impl CallView {
     fn select_device(&mut self, device_id: String, cx: &mut Context<Self>) {
         if let Some(media) = &self.media {
             media.update(cx, |service, cx| service.select_device(device_id, cx));
+        }
+    }
+
+    fn join_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(call) = self.call.clone() else {
+            self.join_error = Some("Call service is unavailable.".to_string());
+            cx.notify();
+            return;
+        };
+        let room_id = self.room_input.read(cx).value().trim().to_string();
+        let password = self.password_input.read(cx).value().to_string();
+        let cookie = controller::account_cookie_for_window(cx, window);
+        let result = call.update(cx, |service, cx| {
+            service.join(room_id, Some(password), cookie, cx)
+        });
+        match result {
+            Ok(()) => {
+                self.join_error = None;
+                self.room_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.password_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                cx.notify();
+            }
+            Err(message) => {
+                self.join_error = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn leave_call(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.clone() {
+            call.update(cx, |service, cx| service.leave(cx));
+        }
+        self.join_error = None;
+        cx.notify();
+    }
+
+    fn set_relay_only(&mut self, relay_only: bool, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.clone() {
+            call.update(cx, |service, cx| service.set_relay_only(relay_only, cx));
         }
     }
 
@@ -175,6 +345,151 @@ impl CallView {
                     .disabled(loading_devices || is_starting || is_running)
                     .on_click(cx.listener(|view, _, _, cx| view.refresh_devices(cx))),
             )
+    }
+
+    fn render_call_controls(
+        &self,
+        active: bool,
+        relay_only: bool,
+        connection: ConnectionState,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let joining = matches!(connection, ConnectionState::Joining);
+
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .child(
+                Input::new(&self.room_input)
+                    .w(px(220.0))
+                    .disabled(active || joining),
+            )
+            .child(
+                Input::new(&self.password_input)
+                    .w(px(200.0))
+                    .disabled(active || joining),
+            )
+            .child(
+                Switch::new("call-relay-only")
+                    .checked(relay_only)
+                    .label("Relay only")
+                    .disabled(active || joining)
+                    .on_click(cx.listener(|view, checked: &bool, _, cx| {
+                        view.set_relay_only(*checked, cx);
+                    })),
+            )
+            .when(!active, |this| {
+                this.child(
+                    Button::new("call-join")
+                        .primary()
+                        .label(if joining { "Joining..." } else { "Join room" })
+                        .loading(joining)
+                        .disabled(joining)
+                        .on_click(cx.listener(|view, _, window, cx| view.join_call(window, cx))),
+                )
+            })
+            .when(active, |this| {
+                this.child(
+                    Button::new("call-leave")
+                        .secondary()
+                        .label("Leave call")
+                        .on_click(cx.listener(|view, _, _, cx| view.leave_call(cx))),
+                )
+            })
+    }
+
+    fn render_call_status(
+        &self,
+        snapshot: &CallSnapshot,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let self_id = snapshot
+            .room
+            .self_participant
+            .as_ref()
+            .map(|participant| participant.user_id.clone());
+        let room_label = snapshot
+            .room
+            .room
+            .as_ref()
+            .map(|room| format!("Room: {} ({})", room.name, room.id));
+        let participant_rows: Vec<AnyElement> = snapshot
+            .room
+            .participants
+            .iter()
+            .map(|participant| {
+                let is_self = self_id.as_deref() == Some(participant.user_id.as_str());
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(format!(
+                        "{}{} · {}{}",
+                        participant.email,
+                        if is_self { " (you)" } else { "" },
+                        format!("{:?}", participant.role).to_lowercase(),
+                        if participant.online {
+                            ""
+                        } else {
+                            " · offline"
+                        },
+                    ))
+                    .into_any_element()
+            })
+            .collect();
+        let peer_rows: Vec<AnyElement> = snapshot
+            .peers
+            .iter()
+            .map(|(user_id, peer)| render_peer_stats(user_id, peer))
+            .collect();
+
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!(
+                                "Call status: {}",
+                                connection_label(snapshot.room.connection)
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(format!(
+                                "Relay: {}",
+                                if snapshot.relay { "on" } else { "off" }
+                            )),
+                    ),
+            )
+            .when_some(room_label, |this, label| {
+                this.child(div().text_sm().child(label))
+            })
+            .when(!participant_rows.is_empty(), |this| {
+                this.child(
+                    v_flex()
+                        .gap_1()
+                        .child(div().text_xs().text_color(muted).child("Participants"))
+                        .children(participant_rows),
+                )
+            })
+            .when(!peer_rows.is_empty(), |this| {
+                this.child(
+                    v_flex()
+                        .gap_2()
+                        .child(div().text_xs().text_color(muted).child("Peers"))
+                        .children(peer_rows),
+                )
+            })
     }
 
     fn render_preview(
@@ -342,7 +657,35 @@ impl Render for CallView {
             )
         };
 
-        let error_message = error.or(devices_error);
+        let (call_active, relay_only, call_snapshot, call_error) = match &self.call {
+            Some(call) => {
+                let service = call.read(cx);
+                (
+                    service.is_active(),
+                    service.relay_only(),
+                    service.snapshot().clone(),
+                    service.error().map(str::to_string),
+                )
+            }
+            None => (
+                false,
+                false,
+                CallSnapshot::default(),
+                Some("Call service is unavailable.".to_string()),
+            ),
+        };
+
+        let show_call_status = call_active
+            || call_snapshot.room.room.is_some()
+            || !matches!(call_snapshot.room.connection, ConnectionState::Idle)
+            || call_snapshot.room.closed_reason.is_some();
+
+        let error_message = self
+            .join_error
+            .clone()
+            .or(call_error)
+            .or(error)
+            .or(devices_error);
         let status_line = format.map(|format| {
             format!(
                 "{}x{} · {} fps · {} frames",
@@ -376,8 +719,47 @@ impl Render for CallView {
                                 div()
                                     .text_sm()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Local camera preview for CallRoom video calls."),
+                                    .child("Local camera preview and CallRoom video calls."),
                             ),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_3()
+                            .p_4()
+                            .rounded(cx.theme().radius_lg)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().muted)
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Join a CallRoom room"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Start the camera below before joining to send video. Joining without a camera negotiates receive-only video."),
+                            )
+                            .child(self.render_call_controls(
+                                call_active,
+                                relay_only,
+                                call_snapshot.room.connection,
+                                cx,
+                            ))
+                            .when_some(call_snapshot.notice.clone(), |this, notice| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(notice),
+                                )
+                            })
+                            .when(show_call_status, |this| {
+                                this.child(self.render_call_status(&call_snapshot, cx))
+                            }),
                     )
                     .child(
                         v_flex()

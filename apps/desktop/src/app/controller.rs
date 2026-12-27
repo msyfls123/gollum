@@ -2,14 +2,15 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, BorrowAppContext as _, Entity, Global, TaskExt,
-    WindowBounds, WindowId, WindowOptions, px, size,
+    Window, WindowBounds, WindowId, WindowOptions, px, size,
 };
 
 use crate::accounts::{
     Account, AccountStore, LegacyMigration, default_base_url, find_account,
     find_account_by_email as find_account_in_list, normalize_email, sort_accounts,
 };
-use crate::auth::{AuthError, default_app_data_dir};
+use crate::auth::{AuthError, SessionCookie, SessionCookieStore, default_app_data_dir};
+use crate::call::CallService;
 use crate::location::{LocationService, location_cache_path};
 use crate::media::MediaService;
 use crate::menu::{self, MenuAction, MenuBarModel};
@@ -30,6 +31,7 @@ pub struct AppController {
     pending_accounts: HashSet<String>,
     location_service: Entity<LocationService>,
     media_service: Entity<MediaService>,
+    call_service: Entity<CallService>,
 }
 
 impl Global for AppController {}
@@ -69,6 +71,10 @@ impl AppController {
     pub fn media_service(&self) -> Entity<MediaService> {
         self.media_service.clone()
     }
+
+    pub fn call_service(&self) -> Entity<CallService> {
+        self.call_service.clone()
+    }
 }
 
 /// Initializes controller state, global menu actions, window tracking, and the
@@ -88,6 +94,7 @@ pub fn init(cx: &mut App) {
     };
     let location_service = cx.new(|cx| LocationService::new(location_cache, cx));
     let media_service = cx.new(|_| MediaService::new());
+    let call_service = cx.new(|_| CallService::new());
 
     cx.set_global(AppController {
         store,
@@ -99,6 +106,7 @@ pub fn init(cx: &mut App) {
         pending_accounts: HashSet::new(),
         location_service,
         media_service,
+        call_service,
     });
 
     menu::register_actions(cx);
@@ -161,6 +169,32 @@ pub fn location_service(cx: &App) -> Option<Entity<LocationService>> {
 pub fn media_service(cx: &App) -> Option<Entity<MediaService>> {
     cx.try_global::<AppController>()
         .map(AppController::media_service)
+}
+
+/// Returns the application-wide `CallService` entity.
+pub fn call_service(cx: &App) -> Option<Entity<CallService>> {
+    cx.try_global::<AppController>()
+        .map(AppController::call_service)
+}
+
+/// Resolves the signed-in account that owns `window`, if it is an account
+/// window.
+pub fn account_for_window(cx: &App, window: &Window) -> Option<Account> {
+    let handle = window.window_handle();
+    let controller = cx.try_global::<AppController>()?;
+    let account_id = controller
+        .account_windows
+        .iter()
+        .find(|(_, candidate)| candidate.window_id() == handle.window_id())
+        .map(|(id, _)| id.clone())?;
+    find_account(&controller.accounts, &account_id).cloned()
+}
+
+/// Reads the session cookie for the account that owns `window`.
+pub fn account_cookie_for_window(cx: &App, window: &Window) -> Option<SessionCookie> {
+    let account = account_for_window(cx, window)?;
+    let store = SessionCookieStore::new(account.dir).ok()?;
+    store.cookie()
 }
 
 pub fn set_accounts(cx: &mut App, accounts: Vec<Account>) {

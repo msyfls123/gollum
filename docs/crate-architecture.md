@@ -1,6 +1,6 @@
 # Gollum crate 拆分建议
 
-> 当前进度：已完成 Workspace 化（阶段 1）和 `gollum-core` / `gollum-storage` / `gollum-auth` / `gollum-location` 提取（阶段 2、3）；已完成 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom M0（协议 DTO、HTTP/WS 客户端与 `RoomSession` 信令），以及 `gollum-media` 的媒体 M1（帧类型、preview 管线、Nokhwa 摄像头采集与本地预览）。`gollum-p2p`、`gollum-transfer` 尚未实现，不在代码库中预创建空 crate。
+> 当前进度：已完成 Workspace 化（阶段 1）和 `gollum-core` / `gollum-storage` / `gollum-auth` / `gollum-location` 提取（阶段 2、3）；已完成 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom M0（协议 DTO、HTTP/WS 客户端与 `RoomSession` 信令），`gollum-media` 的媒体 M1（帧类型、preview 管线、Nokhwa 摄像头采集与本地预览），以及 CallRoom M2（纯 Rust VP8 编码、`gollum-media::webrtc` 适配、`gollum-call` `CallMediaSession` 信令/媒体会话与桌面 `CallService`/`CallView`）。`gollum-p2p`、`gollum-transfer` 尚未实现，不在代码库中预创建空 crate。
 
 ## 目标
 
@@ -70,10 +70,10 @@ apps/desktop
 gollum-auth      -> gollum-core, gollum-storage
 gollum-location  -> gollum-core, gollum-storage
 gollum-p2p       -> gollum-core
-gollum-media     -> （无内部依赖；`native-camera` feature 可选启用 nokhwa 与 image）
+gollum-media     -> （无内部依赖；`native-camera` feature 启用 nokhwa 与 image；`vp8` feature 启用纯 Rust vp8-encoder；`webrtc` feature 启用 webrtc/rtc 并包含 `vp8`）
 gollum-transfer  -> gollum-core, gollum-p2p
 gollum-room-protocol -> （无内部依赖）
-gollum-call      -> gollum-auth, gollum-room-protocol（M0 现状；媒体阶段再接入 gollum-media）
+gollum-call      -> gollum-auth, gollum-room-protocol, gollum-media(webrtc)（M0 信令 + M2 `CallMediaSession`）
 ```
 
 避免反向依赖：`gollum-p2p` 不应依赖 `gollum-call`；`gollum-media` 不应知道 Iroh；业务 crate 不应依赖 GPUI。
@@ -120,7 +120,7 @@ gollum-p2p/src/
 - 音频处理；
 - 屏幕采集（未来扩展）。
 
-`nokhwa` 可作为摄像头采集适配器之一。不要把 GPUI 纹理或 Iroh 连接对象放入媒体领域类型。
+`nokhwa` 可作为摄像头采集适配器之一。当前 `gollum-media` 已含 `core` / `pipeline` / `capture`、纯 Rust VP8 编码 `codec`（`vp8` feature，使用 `vp8-encoder`，无需 libvpx/pkg-config）以及 `webrtc` 适配（`webrtc` feature，`WebRtcPeer`）。不要把 GPUI 纹理或 Iroh 连接对象放入媒体领域类型。
 
 ### `gollum-call`
 
@@ -132,7 +132,7 @@ gollum-p2p/src/
 - 媒体轨道启停；
 - 网络重连与会话恢复。
 
-`gollum-call` 协调信令会话，并在媒体阶段接入 `gollum-media`（以及后续可能替换为 WebRTC 的传输/媒体适配），但不实现底层采集或传输。当前 M0 已实现 CallRoom HTTP/WS、`RoomSession` actor 与重连状态机，协议 DTO 独立在 `gollum-room-protocol`。
+`gollum-call` 协调信令会话与媒体会话生命周期，但不实现底层采集或 WebRTC 协议细节（委托给 `gollum-media::webrtc`）。当前已实现 CallRoom HTTP/WS、`RoomSession` actor 与重连状态机（M0），以及 `media::CallMediaSession`（M2：PeerMap、offer/answer、glare、candidate 队列、ICE restart、TURN 回退、VP8 编码线程、stats/relay-state）；协议 DTO 独立在 `gollum-room-protocol`。
 
 ## 传输协议提示
 

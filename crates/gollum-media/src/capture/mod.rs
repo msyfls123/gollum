@@ -137,6 +137,9 @@ type SourceFactory =
 pub struct CaptureReceiver {
     pub preview: watch::Receiver<Option<VideoFrame>>,
     pub events: mpsc::UnboundedReceiver<CaptureEvent>,
+    /// Bounded queue of full frames for the encoder pipeline. Frames are
+    /// dropped when the queue is full or this receiver is gone.
+    pub encoder: mpsc::Receiver<VideoFrame>,
 }
 
 /// Handle for a running capture thread.
@@ -147,7 +150,6 @@ pub struct CaptureSession {
     stop: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
     stats: Arc<CaptureStatsInner>,
-    _encoder_rx: mpsc::Receiver<VideoFrame>,
 }
 
 impl CaptureSession {
@@ -186,11 +188,11 @@ impl CaptureSession {
                 stop,
                 join: Some(join),
                 stats,
-                _encoder_rx: consumers.encoder_rx,
             },
             CaptureReceiver {
                 preview: consumers.preview_rx,
                 events: events_rx,
+                encoder: consumers.encoder_rx,
             },
         ))
     }

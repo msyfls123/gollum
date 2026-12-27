@@ -6,5 +6,9 @@
 //! blocking thread behind the `native-camera` feature.
 
 pub mod capture;
+#[cfg(feature = "vp8")]
+pub mod codec;
 pub mod core;
 pub mod pipeline;
+#[cfg(feature = "webrtc")]
+pub mod webrtc;

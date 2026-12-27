@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 gollum-auth = { path = "../gollum-auth" }
+gollum-media = { path = "../gollum-media", features = ["webrtc"] }
 gollum-room-protocol = { path = "../gollum-room-protocol" }
 reqwest = { version = "0.12", features = ["json"] }
 serde_json = "1"

@@ -45,7 +45,7 @@
 | ADR-005 | 先跑通单向视频 | 首个垂直切片是 `Nokhwa -> VideoFrame -> VP8 -> TrackLocalStaticSample -> WebRTC -> Browser` |
 | ADR-006 | 房间会话由 actor 串行化 | `RoomSession` 独占 WebSocket 和 PeerConnection 集合；GPUI 通过命令/事件通道交互，不直接持有底层对象 |
 | ADR-007 | 第一版单个活动通话 | 进程级 `CallService`/`MediaService` 管理设备租约；多窗口/多账号同时通话留到后续，避免摄像头抢占和复杂资源竞争 |
-| ADR-008 | 首版媒体引擎与 codec 确定 | 使用 `webrtc` crate（webrtc-rs）0.21.5 + VP8（libvpx）+ Opus（libopus）；H.264/VP9/AV1 与 Google libwebrtc FFI 暂不进入第一版 |
+| ADR-008 | 首版媒体引擎与 codec 确定 | 使用 `webrtc` crate（webrtc-rs）0.21.5 + VP8（M2 实际采用纯 Rust `vp8-encoder`，无 libvpx 原生依赖）+ Opus（规划 M4，绑定待定）；H.264/VP9/AV1 与 Google libwebrtc FFI 暂不进入第一版 |
 
 ## 3. 与 Web CallRoom 对齐的契约基线
 
@@ -210,35 +210,37 @@ crates/
         └── model.rs     # UI 可消费的房间/成员/聊天快照
 ```
 
-`apps/desktop/src/` 规划新增：
+`apps/desktop/src/` 规划/现状：
 
-- `business/media.rs`：GPUI `Entity` 包装 `gollum-media` 采集/预览/设备租约（M1 已实现）
-- `business/call.rs`：GPUI `Entity` 包装 `gollum-call::RoomSession`
-- `views/call.rs`（或 `views/call/`）：房间列表、创建/加入、通话中页面（M1 已落地本地摄像头预览）
+- `business/media.rs`：GPUI `Entity` 包装 `gollum-media` 采集/预览/设备租约（M1 已实现；M2 增加相机帧 `broadcast` 输出）
+- `business/call.rs`：GPUI `Entity` 包装 `gollum-call::CallMediaSession`（M2 已实现：单活动通话、状态/事件桥接、帧转发、加入/离开）
+- `views/call.rs`（或 `views/call/`）：房间列表、创建/加入、通话中页面（M1 已落地本地摄像头预览；M2 已落地房间加入与状态/调试面板）
 - `elements/`：`video_tile`、`volume_meter`、`participant_list` 等可复用元素
 
 M1 实际布局：`crates/gollum-media/src/core/mod.rs`（帧/格式/时间戳/校验）、`crates/gollum-media/src/pipeline.rs`（preview latest-frame + 有界 encoder queue）、`crates/gollum-media/src/capture/mod.rs`（采集会话/线程/事件/统计）与 `capture/nokhwa.rs`（`native-camera` feature 下的 Nokhwa 适配与 BGRA32 转换）。
+
+M2 实际布局：`crates/gollum-media/src/codec/vp8.rs`（纯 Rust `vp8-encoder` 适配，`vp8` feature）、`crates/gollum-media/src/webrtc/{mod.rs,peer.rs}`（`WebRtcPeer`，`webrtc` feature 且隐含 `vp8`）、`crates/gollum-call/src/media.rs`（`CallMediaSession` / PeerMap / TURN 回退 / VP8 编码线程 / stats+relay-state）、`apps/desktop/src/business/call.rs`（`CallService`）与 `apps/desktop/src/views/call.rs`（加入表单、relay-only 开关、状态与调试统计）。
 
 ### 4.2 依赖方向
 
 ```text
 apps/desktop (GPUI)
-  ├── gollum-media (Entity 适配 + 预览渲染)
-  ├── gollum-call
-  │     ├── gollum-media
-  │     ├── gollum-core
+  ├── gollum-media (Entity 适配 + 预览渲染 + 帧广播)
+  ├── gollum-call (RoomSession + CallMediaSession / PeerMap)
+  │     ├── gollum-media (feature `webrtc`，隐含 `vp8`)
+  │     ├── gollum-room-protocol
   │     └── session/cookie 注入（复用 gollum-auth 的 SessionCookie 类型）
   └── gollum-auth / gollum-storage / gollum-location
 
-gollum-media -> (无 GPUI、无 WebRTC 上层业务、无 iroh)
-gollum-call  -> gollum-media, gollum-core；不依赖 GPUI、不直接操作设备
+gollum-media -> (无 GPUI、无 WebRTC 上层业务、无 iroh；可选 `native-camera` / `vp8` / `webrtc` feature)
+gollum-call  -> gollum-auth, gollum-room-protocol, gollum-media(webrtc)；不依赖 GPUI、不直接操作设备
 ```
 
 约束：
 
 - `gollum-media` 不依赖 `gpui`、`gpui-kit`、`gollum-auth`、`gollum-call`。
 - `gollum-call` 不依赖 GPUI；不自己创建窗口、不直接调用 `NokhwaCamera`/`cpal` 设备 API，只通过 `gollum-media` 的抽象控制采集/编解码。
-- `webrtc`、`nokhwa` 等重型/平台依赖按 feature 引入，不让整个 workspace 默认启用所有媒体后端。
+- `webrtc`、`nokhwa` 等重型/平台依赖按 feature 引入，不让整个 workspace 默认启用所有媒体后端。当前 `gollum-media` 默认 feature 为空；`native-camera` 用于桌面相机，`vp8` 启用纯 Rust VP8，`webrtc` 启用 webrtc-rs 并隐含 `vp8`。`gollum-call` 固定启用 `gollum-media/webrtc`；桌面端启用 `native-camera` + `webrtc`，因此 workspace 构建会编译媒体栈（M2 已接受）。
 - 复用当前 workspace 根 `Cargo.toml`，不要把 starter 根 `Cargo.toml` 或 `patches/Cargo.toml.workspace.patch` 复制覆盖现有项目；当前项目已迁到 virtual workspace + `apps/desktop`。
 - `Cargo.lock` 继续保留在 workspace 根，不为单个 media crate 生成独立 lockfile；引入新依赖后检查 lockfile diff，避免无意升级 GPUI 或其他大依赖。
 - 如果 `webrtc` 编译时间影响普通 UI 迭代，优先保持 `gollum-call` 和 `gollum-media` 独立 crate，必要时再把 `gollum-media` 拆出 `gollum-media-webrtc` 或 `gollum-media-core`。
@@ -339,7 +341,9 @@ Preview 与 Encoder 不共用同一个队列：
   ```toml
   [features]
   default = []
-  native-camera = ["dep:nokhwa"]
+  native-camera = ["dep:nokhwa", "dep:image"]
+  vp8 = ["dep:vp8-encoder"]
+  webrtc = ["dep:webrtc_rs", "dep:rtc", "dep:async-trait", "dep:bytes", "vp8"]
   ```
 
 - Nokhwa 的 `Camera::frame()` 是阻塞调用：必须放在专用 OS thread 或受管理的 `spawn_blocking` 生命周期中，绝不直接在 Tokio async worker 或 GPUI render/update 中调用。
@@ -364,20 +368,22 @@ Preview 与 Encoder 不共用同一个队列：
 
 ### 5.5 编解码
 
-- **已确认**：第一版视频编码使用 **VP8**（软件实现基于 `libvpx`），音频编码使用 **Opus**（软件实现基于 `libopus`）。两者浏览器普遍支持、免专利费、互通与许可风险低，适合作为 CallRoom 的首版 codec。
-- 媒体引擎与 codec 的组合固定为：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8 + Opus。
+- **已确认**：第一版视频编码使用 **VP8**，音频编码使用 **Opus**。两者浏览器普遍支持、免专利费、互通与许可风险低，适合作为 CallRoom 的首版 codec。
+- **M2 实际实现**：VP8 编码采用纯 Rust `vp8-encoder 0.1.3`（`gollum-media` 的 `vp8` feature，`Vp8Encoder`）。输入 BGRA32 转为 limited-range BT.601 I420 后实时编码；首帧强制关键帧、关键帧间隔 `fps * 2`（约 2 秒，便于首帧丢失或重协商后快速恢复）、支持 `request_keyframe()` 与 `set_bitrate()`；不引入 `libvpx`/`env-libvpx-sys` 或 pkg-config，显著降低 macOS/Windows 构建与 CI 依赖复杂度。
+- 媒体引擎与 codec 的组合固定为：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8；MediaEngine 同时注册 Opus（payload 111，48kHz/2ch）以便浏览器 offer 的音频 m-line 可协商为 receive-only，但 M2 不采集、解码或播放音频。
 - 编解码适配层规划为独立模块，不把 codec 对象放进 UI 或 `VideoFrame`：
   - 视频编码输入 `VideoFrame`，输出 `EncodedVideoFrame`（包含 keyframe 标记）；
   - 视频解码输入远端编码帧/RTP sample，输出 `VideoFrame`；
   - 音频编码/解码 Opus 48kHz、20ms 帧；
   - 支持关键帧请求（RK/PLI/FIR）和码率/分辨率动态调整。
-- 具体 Rust 绑定与本地构建方式（例如 `vpx`/`libvpx-sys`、`opus`/`audiopus` 等）在 Phase M2/M4 做 spike 验证 macOS、Windows 构建并确认版本后写入依赖与 CI；不提前锁定未验证的 crate 版本。
-- 后续优化候选：H.264 硬件编码（macOS VideoToolbox / Windows Media Foundation），以及 VP9/AV1；第一版不做。
+- M2 的 VP8 绑定已确认（`vp8-encoder 0.1.3`，MIT OR Apache-2.0 加 RFC 6386 BSD-3-Clause NOTICE）；Opus 绑定（`libopus`/`audiopus` 或纯 Rust 实现）留到 Phase M4 做 spike 并确认 macOS、Windows 构建，M4 前不锁定。
+- 后续优化候选：H.264 硬件编码（macOS VideoToolbox / Windows Media Foundation）、VP9/AV1，以及在有明确需求时评估 `libvpx` 绑定替换纯 Rust 实现；第一版不做。
 - **已评估但不采用（首版）**：Google libwebrtc + Rust FFI。其媒体能力最完整（codec、AEC、拥塞控制、simulcast 等），但 libwebrtc 需要 Chromium/GN 规模构建或依赖第三方预编译库，C++ ABI/回调生命周期/打包分发/许可审计成本高；因此保留在媒体适配器边界后作为未来备选，不进入 M0–M6 主路径。GStreamer `webrtcbin` 和 `str0m` 同样不作为第一版。
 
 ### 5.6 WebRTC 适配器（`webrtc` / webrtc-rs）
 
 - 媒体引擎已确定为 `webrtc` crate（webrtc-rs），目标版本参考 `webrtc 0.21.5`（starter 生成时的 docs.rs 版本）；该系列 API 与旧版 Pion 风格/webrtc-rs 0.11 示例不同，禁止直接复制旧 `APIBuilder`/`MediaEngine` 示例。集成前在锁文件和目标平台上重新验证。
+- **M2 实现状态（已完成）**：`crates/gollum-media/src/webrtc/` 提供 `WebRtcPeer`（`connect` / `add_video_track` / `add_recvonly_transceiver` / `create_offer` / `create_answer` / `set_remote_offer` / `set_remote_answer` / `rollback_local_offer` / `add_ice_candidate` / `restart_ice` / `write_video_frame` / `stats` / `close`）、`WebRtcConfig { ice_servers, relay_only, local_udp_addrs }`、`WebRtcEvent`、`PeerStats` / `CandidatePairStats` / `OutboundVideoStats` 与 `candidate_pair_is_relay`。`webrtc` feature 同时启用 `vp8`；`TrackLocalStaticSample` 只负责 RTP packetization，写入 sample 的 duration 使用 `1/fps`。`webrtc 0.21.5` 的 stats 累加器不会从 track writer 更新 `frames_encoded`/`frames_sent`，`WebRtcPeer::stats` 以本地成功写入帧数补齐。`WebRtcConfig::loopback` 使用 `127.0.0.1:0` 供自动化测试。
 - 发送端必须把**已编码** VP8/H.264/VP9/AV1 access unit 交给 WebRTC track：
   - 使用 `TrackLocalStaticSample` 路径：创建 `MediaStreamTrack`（协商 codec/SSRC/encoding 参数）→ 构造 `TrackLocalStaticSample` → 添加到 PeerConnection → 协商后获取 payload type → 写入已编码 sample 与 duration；
   - `TrackLocalStaticSample` 负责 RTP packetization，**不负责原始像素编码**；
@@ -476,7 +482,7 @@ sequenceDiagram
 SDP、Offer、Answer 和 ICE candidate 都是控制面数据，只通过信令 WebSocket 传输，不进入媒体帧 channel。
 
 1. **Join**：`POST /api/rooms/:id/join`；错误按 §3.6 映射，密码存在时仅保留在内存。
-2. **TURN**：`GET /api/turn-credentials`；解析 `iceServers`、`expiresAt`（约 4 小时有效）；同一 PeerConnection 复用，重连/临近过期重新请求；可附加默认 STUN（与 Web 端 `DEFAULT_ICE_SERVERS` 对齐）。
+2. **TURN**：`GET /api/turn-credentials`；解析 `iceServers`、`expiresAt`（约 4 小时有效）。M2 `CallMediaSession` 在每次 join 前请求，并把默认 STUN（`DEFAULT_STUN_URLS = ["stun:stun.l.google.com:19302"]`）与返回的 `iceServers` 组合；请求失败时回退默认 STUN 并发出英文 notice（不泄露错误详情）。`CallMediaConfig::ice_servers_override` 供测试跳过请求；通话中的 `expiresAt - 5 分钟` 临期刷新留待 M5。
 3. **WebSocket**：连接 `/api/rooms/:id/ws`，在握手请求中注入 Cookie。
 4. **`room-state`**：保存房间、self、成员列表、最近消息；清理不在线成员的旧 Peer；**不主动向已有在线成员发 offer**。
 5. **Offer 发起规则（必须与 Web 端一致）**：
@@ -484,16 +490,18 @@ SDP、Offer、Answer 和 ICE candidate 都是控制面数据，只通过信令 W
    - 新成员收到已有成员的 offer：创建 PeerConnection → `set_remote_description(offer)` → 加入本地轨道或 `recvonly` transceiver → 创建 answer 并发送；
    - `participant-left`：关闭对应 PeerConnection，释放解码器/渲染资源；
    - 本地媒体后开启/替换/关闭触发 renegotiation：发送新 offer，走同一套礼貌（polite）规则。
+   - M2 实际实现：`CallMediaSession` 在发起 offer 时始终添加 audio `recvonly` transceiver；有本地摄像头帧源时添加 VP8 视频 track，否则添加 video `recvonly` transceiver；answerer 按 `set_remote_offer` →（有本地视频时）`add_video_track` 绑定远端视频 transceiver → `create_answer` 顺序执行。`room-state` 只清理不在线旧 Peer，不主动向已有在线成员发 offer。
+   - M2 实际实现（媒体后开启）：`CallMediaSession::set_local_video(true)` 会发送 `media-state`（`camera=true`），对已存在的 Peer 追加/复用本地视频 track（answerer 复用远端 offer 的 video transceiver 并转为 sendrecv）；若 Peer 处于 `Stable` 且未在 `making_offer`，立即创建新 offer 发送，否则标记 `renegotiate_pending` 并在收到 answer 或 `SignalingState::Stable` 事件后补发。每次生成 answer / 收到 answer / 开启摄像头及原生 keyframe 间隔（约 2 秒）都会向编码器请求关键帧；编码帧仅发送给 `local_video && remote_description_set && !making_offer` 的 Peer，避免在重协商中途用旧 SDP 发送。桌面端 `CallView` 观察共享 `MediaService` 的采集状态并同步到 `CallService::set_local_video`，因此先加入房间再启动/停止摄像头也会正确上报并重协商。
 6. **ICE candidate**：
-   - 收到 candidate 时若尚未设置远端 description，按 `from` 排队缓存（可设上限，参考 Web 端最近 50 条）；
-   - `set_remote_description` 后按序 `add_ice_candidate`；
-   - 本端产生 candidate 立即发送 `signal`，忽略 candidate 为 `None` 的结束事件；
+   - 收到 candidate 时若尚未设置远端 description，按 `from` 排队缓存（上限 `MAX_PENDING_CANDIDATES = 50`，保留最近 50 条）；Peer 尚未创建时先缓存在 `orphan_candidates`，创建 Peer 时继承；
+   - `set_remote_description` 后按序 `add_ice_candidate`（flush）；
+   - 本端产生 candidate 立即发送 `signal`，忽略空/结束 candidate；`sdp_mid` 缺失归一化为 `"0"`，`sdp_m_line_index` 映射为协议 `u32`；
    - 不依赖服务端 `end-of-candidates`。
 7. **Glare 处理**：
    - 与 Web 端保持一致：`polite = self_user_id > peer_id`（字符串比较）；
    - 非 polite 一方在 `making_offer || signaling_state != Stable` 时忽略对方 offer；
-   - polite 一方在冲突时接受对端 offer；webrtc-rs 如要求显式 rollback，需要执行 rollback 并做专门互通测试。
-8. **ICE restart**：监听 connection state；`failed` 时尝试 `restartIce()`（与 Web 端当前行为一致）；是否自动重建整个 PeerConnection 作为后续增强，不在第一版隐式替换。
+   - polite 一方在冲突时先 `rollback_local_offer()` 再接受对端 offer；`remote_offer_action` 已由单元测试覆盖。
+8. **ICE restart**：监听 connection/ICE state；首次进入 `failed` 时调用 `restart_ice()`；webrtc-rs 的 `restart_ice()` 为下一次 `create_offer()` 标记 ICE restart，若 signaling 状态允许则随后创建并发送新 offer（若已有本地 offer 或状态非 Stable 则仅保留标记等待下一次 offer）。是否自动重建整个 PeerConnection 作为后续增强，不在第一版隐式替换。
 
 ### 6.2 `RoomSession` Actor 与状态机
 
@@ -527,9 +535,9 @@ stateDiagram-v2
 ### 6.3 TURN / ICE 配置
 
 - `/api/turn-credentials` 返回短时 coturn REST API 凭据（4 小时 TTL），凭据格式由服务端生成；TURN shared secret 只保存在 Worker/服务端，绝不进入客户端代码或仓库。
-- 客户端组合默认 STUN 与返回的 `iceServers`；同一通话复用同一组凭据，`expiresAt - 5 分钟` 后提前刷新。
-- 获取 TURN 凭据失败时可参考 Web 端回退到默认 STUN 并提示降级，但不能因此泄露错误详情。
-- 支持 **relay-only 配置开关**（已确认）：在调试/高级配置中提供开关，默认关闭；开启后对该通话的 ICE 使用 `iceTransportPolicy = relay`，只允许 TURN relay candidate，用于验证 TURN 路径、排查受限网络以及测试 relay-state / quality-policy。
+- 客户端组合默认 STUN 与返回的 `iceServers`；M2 在每次 join 时请求并组合 `DEFAULT_STUN_URLS`（`stun:stun.l.google.com:19302`）+ `iceServers`，同一通话复用；`expiresAt - 5 分钟` 提前刷新留待 M5。
+- 获取 TURN 凭据失败时回退到默认 STUN 并显示英文提示（M2 文案：`TURN credentials are unavailable. Using default STUN servers.`），不能因此泄露错误详情。
+- 支持 **relay-only 配置开关**（已确认）：M2 `CallView` 提供 `Relay only` `Switch`（默认关闭，通话进行中禁用编辑）；开启后该通话构造 `WebRtcConfig { relay_only: true }`，映射到 webrtc-rs `RTCIceTransportPolicy::Relay`（`iceTransportPolicy=relay`），只允许 TURN relay candidate，用于验证 TURN 路径、排查受限网络以及测试 relay-state / quality-policy。
 - 生产环境使用 `turns:` / `turn:...?transport=tcp` 回退，处理 UDP 受限网络。
 
 ### 6.4 质量策略、分辨率与统计
@@ -538,10 +546,12 @@ stateDiagram-v2
 
 - 桌面采集默认 `4:3`、24fps（max 30fps）；720p 短边 720（`960×720`），480p 短边 480（`640×480`）。
 - 视频发送最大码率：720p 约 `1_500_000 bps`，480p 约 `800_000 bps`；音频使用 Opus 默认（当前不显式限制）。
-- 每约 5 秒采集一次每个已连接 Peer 的 stats：
+- 每约 5 秒采集一次每个已连接 Peer 的 stats（M2 已实现，测试可配置 `stats_interval`）：
   - 查找选中 candidate pair，检查 local/remote `candidateType == "relay"`；
-  - 将“任一已连接 Peer 走 relay”的聚合值通过 `relay-state` 上报，且仅在状态变化时发送；
-  - 采集 `availableOutgoingBitrate`、`qualityLimitationReason`、RTT、packet loss、bytes、FPS 等指标，供自适应策略和调试面板使用。
+  - 将“任一已连接 Peer 走 relay”的聚合值通过 `relay-state` 上报，且仅在状态变化时发送；aggregate 由 `aggregate_relay` 实现并单测；
+  - 采集 `availableOutgoingBitrate`、`qualityLimitationReason`、RTT、packet loss、bytes、FPS 等指标，供自适应策略和调试面板使用；
+  - M2 的 `CallSnapshot` 暴露每个 Peer 的连接/ICE/signaling 状态、`PeerStats`、远端已接收包数，供 `CallView` 调试面板展示。
+- M2 暂不实现 `quality-policy` 强制 480p/自适应降级和 sender 码率调整（M5）；VP8 编码目标码率按短边选择（720p 约 1.5Mbps、480p 约 800kbps、更小尺寸 500kbps，受 `CallMediaConfig::video_bitrate_bps` 上限约束）。
 - 收到 `quality-policy`：
   - `mode == "forced" && maxResolution == "480p"`：强制降级本地采集约束和 sender `maxBitrate` 到 480p/800kbps，直到策略解除；
   - `mode == "adaptive"`：根据带宽自适应：
@@ -569,6 +579,7 @@ stateDiagram-v2
   - 每个账号窗口发起 CallRoom 操作时使用该账号的 `SessionCookie`；房间列表是所有账号可见的 dashboard 资源。
   - 第一版限制：同一时刻只有一个活动通话/采集租约；其他窗口尝试加入时提示先离开当前通话（英文提示），避免两个 PeerConnection 争抢同一摄像头。
   - 后续如需多窗口同时通话，可将 `RoomSession` 按窗口/账号持有，共享 `MediaService` 的采集源与编码帧 fan-out。
+- M2 实际实现：`CallService` 在 `controller::init` 中创建并由 `AppController` 持有，`controller::call_service(cx)` 返回共享 `Entity<CallService>`；`CallView` 用 `controller::account_cookie_for_window(cx, window)` 解析当前窗口账号 cookie，无 cookie 时返回英文错误 `Sign in to join a call.`；已有活动通话时 `CallService::join` 拒绝并返回 `Leave the current call before joining another room.`；`CallService::leave`（由 `Leave call` 或 `CallView` release 触发）发送 leave 并释放 session/编码线程，`CallService` 实现 `Drop` 作为退出兼容清理；`MediaService` 在采集期间把有界 encoder 队列转发到 `tokio::sync::broadcast` 供当前通话消费。
 - 关闭窗口、退出登录/切换账号、应用退出时：
   - 如果该窗口拥有活动通话或采集租约，执行 `leave`、关闭 WebSocket、关闭所有 PeerConnection、停止并 join 采集线程；
   - 清理 GPUI 预览纹理/远端视频句柄；
@@ -585,6 +596,7 @@ stateDiagram-v2
   - 用户操作命令。
 - 更新 UI 必须通过 GPUI 的 model/entity update 或 `spawn_in`/`update_in` 等既有机制回到 UI 线程；不要在 WebRTC 回调或采集线程直接触碰 view。
 - 音频播放使用独立音频输出线程/回调，不能进入 GPUI 渲染循环。
+- M2 实现：`CallService` 使用 `OnceLock` 持有的进程级多线程 Tokio runtime（线程名 `gollum-call`、`enable_all()`），在 `enter()` guard 中调用 `CallMediaSession::spawn`；GPUI 侧仅用 `cx.spawn` 订阅 `watch::Receiver<CallSnapshot>` 与 `CallEvent` 事件通道并更新 `CallService` Entity。采集帧经 `MediaService::subscribe_frames()` 的 `tokio::sync::broadcast`（容量 4，lag 时跳过旧帧）进入 `CallMediaSession` 的 `VideoFrameSink`（std `sync_channel` 容量 1，满时丢帧并计数），由专用 OS 线程 `gollum-vp8-encoder` 编码后送入有界 Tokio channel；每个 `WebRtcPeer` 的事件经带 `user_id` 的 per-peer channel 汇聚到 `CallMediaSession` actor，避免事件串扰。
 
 ### 7.3 页面与路由规划
 
@@ -596,6 +608,7 @@ stateDiagram-v2
   - **In Room**：通话界面；离开/房间关闭后回到 Lobby；
   - 后续如需要沉浸式全屏，可再抽到 MainView NavStack 的独立 `CallRoomPage`，不阻塞第一版。
 - 页面使用 `gpui-kit` 现有组件（`Button`、`Input`、`RadioGroup`/Select、`PopupMenu`、`Avatar`、`Label`、`Accordion` 等）；所有文案英文；不引入自定义样式绕过主题 token。
+- M2 实际 `CallView`：保留本地相机预览与设备控制，新增房间 ID / masked 密码 `Input`、`Relay only` `Switch`、`Join room` / `Leave call` `Button`、连接状态/relay 状态/成员列表与每 Peer 调试统计面板（连接/ICE/signaling 状态、selected candidate pair、RTT、bytes、frames/fps、remote packets）。仅当相机处于采集状态时带本地视频加入，否则以 video receive-only 加入；加入/离开时使用当前窗口账号 cookie。Lobby 房间列表、创建房间、聊天、管理员与质量策略 UI 仍在后续里程碑。
 
 ### 7.4 UI 状态与交互
 
@@ -617,6 +630,8 @@ RoomViewState {
   notice: Option<String>,
 }
 ```
+
+M2 实际在 GPUI 侧暴露 `CallSnapshot { room: RoomSnapshot, peers: BTreeMap<UserId, PeerCallSnapshot>, relay, notice }`，由 `CallService` Entity 桥接；`CallEvent` 额外包含 `Room(RoomEvent)`、`PeerConnectionState`、`PeerIceConnectionState`、`RelayState`、`Notice` 与 `MediaError`。
 
 界面要点：
 
@@ -681,7 +696,9 @@ RoomViewState {
 
 ### Phase M2 — 单向视频 Rust -> Browser（对应 starter M2 + M3）
 
-- 实现 VP8 编码器适配（libvpx）与关键帧/码率基础控制；
+> 实现状态：已完成（代码与自动化测试）。`gollum-media` 新增纯 Rust VP8 编码（`codec::Vp8Encoder`，`vp8` feature，使用 `vp8-encoder 0.1.3`，无 libvpx/pkg-config）、`webrtc` feature 下的 `WebRtcPeer`（webrtc-rs 0.21.5，VP8 + receive-only Opus，`TrackLocalStaticSample`、ICE candidate 映射、`restart_ice`、stats/relay 判定）；`gollum-call` 新增 `CallMediaSession`（PeerMap、offer/answer、polite/glare、candidate 队列上限 50、TURN 凭据获取+默认 STUN 回退 notice、ICE restart、专用线程 VP8 编码与多 peer 帧复用、约 5s stats 与 relay-state 变化上报，以及加入后动态开启/停止本地视频的 `set_local_video` + `media-state` 上报 + 重协商 + 关键帧请求）；桌面端新增 `CallService` 与 `CallView` 加入表单/relay-only 开关/状态与调试面板，摄像头采集状态变化自动同步到当前通话。自动化测试：`gollum-media` webrtc loopback VP8 RTP 送达、`gollum-call` 单元测试与 `m2_flow.rs`（假 HTTP/WS + loopback WebRtcPeer 验证 Rust offerer/answerer 两种顺序、加入后再开摄像头触发 `media-state` 与重协商并送达视频、相机帧送达浏览器及 TURN 失败回退）。真实浏览器画面与真实 TURN relay 路径需按 10.2 手动验收。
+
+- 实现 VP8 编码器适配（原计划 libvpx；M2 实际采用纯 Rust `vp8-encoder`，见上方实现状态）与关键帧/码率基础控制；
 - 实现 `gollum-media::webrtc` 的 PeerConnection/Track 适配（`webrtc 0.21.5`、`TrackLocalStaticSample`）；
 - 接入已有 Signal DTO：offer/answer、ICE candidate 队列、polite/glare、ICE restart；
 - 先用 STUN 跑通，再用 relay-only 配置开关（`iceTransportPolicy=relay`）验证 TURN；
@@ -751,7 +768,7 @@ Nokhwa -> VideoFrame -> VP8 encoder
 
 - **协议契约**：以 CallRoom v1 schema/fixtures 为输入，验证 `protocol` 模块的 serde 序列化/反序列化、`self` 关键字映射、可选字段、未知 type 容错、2000 字符/32KB 边界。
 - **状态机**：`RoomSession` 的 join/leave/reconnect/close code、房间关闭、管理员变化、`room-state` 清理；使用可控时间和假 WS 流。
-- **Peer 协商**：offer/answer 发起规则、polite/glare、candidate 排队与上限、ICE restart、Peer 清理；以 mock/SDP 事件驱动单元测试。
+- **Peer 协商**：offer/answer 发起规则、polite/glare、candidate 排队与上限、ICE restart、Peer 清理；以 mock/SDP 事件驱动单元测试。M2 已覆盖：`gollum-media` `webrtc::peer::tests::loopback_peers_negotiate_and_send_vp8_rtp`（offerer 带 video+recvonly audio，answerer 在 `set_remote_offer` 后添加 track，VP8 RTP 送达）、`gollum-call` `media::tests`（polite 规则、glare 动作、candidate 上限 50、relay 聚合、ICE restart 触发、分辨率码率、sample duration）与 `tests/m2_flow.rs`（假 HTTP/WS 驱动 `CallMediaSession`：Rust 作为 offerer 响应 `participant-joined`、Rust 作为 answerer 响应浏览器 offer、VP8 帧经 loopback WebRTC 送达对端、TURN 失败回退默认 STUN 与请求顺序）。
 - **管线**：preview latest-frame 覆盖、encoder 有界队列非阻塞/丢帧、音频独立队列、采集 stop/join。
 - **质量策略**：relay 阈值（2/3/4 人）、forced 480p、自适应降级/恢复计数、sender 码率设置。
 - **HTTP/WS 集成**：使用本地假 HTTP + WebSocket 服务器（仿照现有 auth/location 测试）验证 join 错误、Cookie/Origin/Authorization 注入、消息转发、关闭码、重连退避；测试绝不访问真实 `dashboard.ebichu.cc`。
@@ -791,7 +808,7 @@ Nokhwa -> VideoFrame -> VP8 encoder
 | --- | --- | --- |
 | `webrtc 0.21.5` API 处于迁移期 | 示例代码不可编译、track/transceiver 参数不明确 | 先在独立 spike 中固定版本编译运行，再接入 app；不直接复制旧 API 示例 |
 | Rust 与浏览器 VP8/Opus 互通细节 | 有 SDP 但无画面/无声音 | 第一版锁定 VP8 + Opus，SDP codec 偏好显式配置；逐项核对 negotiated payload type/SSRC/关键帧 |
-| libvpx/Opus 依赖在 macOS/Windows 构建复杂 | 编译时间/打包体积上升 | 编解码适配层隔离在 `gollum-media`，评估系统/预编译绑定与 feature，必要时验证 GStreamer 备选方案 |
+| 编解码依赖（Opus 等）在 macOS/Windows 构建复杂 | 编译时间/打包体积上升 | VP8 已改为纯 Rust `vp8-encoder`（无 libvpx/pkg-config）；Opus 绑定仍在 M4 评估，编解码适配层隔离在 `gollum-media` 内，必要时验证纯 Rust/GStreamer 备选 |
 | 音频回声/时钟漂移 | 通话体验差 | 启用平台 AEC/NS/AGC，独立音频线程、jitter buffer 与 20ms Opus 帧；先双人验证再扩大 |
 | GPUI 主线程卡顿或纹理泄漏 | UI 不流畅、内存增长 | 解码/编码/采集/网络全部离开 UI 线程；latest-frame 有界队列；离开/切换释放纹理 |
 | 摄像头权限与 Windows 后端差异 | 无法采集或崩溃 | 分平台权限/设备测试；权限拒绝/无设备仍可加入并接收媒体 |
@@ -811,11 +828,11 @@ Nokhwa -> VideoFrame -> VP8 encoder
 3. **房间能力**：支持创建房间（`POST /api/rooms`）和房间列表/加入；密码重置不作要求，若后续产品需要再由 dashboard 补充 REST API 后接入。
 4. **并发模型**：第一版单活动通话，进程级 `MediaService`/`CallService` 管理设备租约；多窗口并行通话留到后续。
 5. **调试能力**：支持 relay-only 配置开关和调试面板（展示连接/候选对/统计指标）。
-6. **媒体引擎与编解码**：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8（libvpx）+ Opus（libopus）；H.264 硬件编码、VP9、AV1 与 Google libwebrtc FFI 暂不进入第一版。
+6. **媒体引擎与编解码**：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8（M2 实际采用纯 Rust `vp8-encoder 0.1.3`，`gollum-media` `vp8` feature，无 libvpx 原生依赖）+ Opus（规划于 M4，绑定待定）；H.264 硬件编码、VP9、AV1 与 Google libwebrtc FFI 暂不进入第一版。
 
 后续待定/验证项（不阻塞按里程碑实施）：
 
-1. 具体 Rust 绑定与构建方式：`vpx`/`libvpx-sys`、`opus`/`audiopus` 等 crate 的版本与 macOS arm64/x86_64、Windows MSVC 构建验证在 M2/M4 spike 中确认；AEC/NS/AGC 与播放设备选择路径在 M4 细化。
+1. 具体 Rust 绑定与构建方式：VP8 已确认使用纯 Rust `vp8-encoder`；Opus（`libopus`/`audiopus` 或纯 Rust 实现）的版本与 macOS arm64/x86_64、Windows MSVC 构建验证留待 M4 spike；AEC/NS/AGC 与播放设备选择路径在 M4 细化。
 2. 屏幕共享是否进入后续路线（暂不进入第一版）。
 3. 多窗口/多账号并行通话与共享采集租约的演进（第一版单活动通话）。
 

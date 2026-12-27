@@ -6,12 +6,19 @@ edition = "2024"
 [features]
 default = []
 native-camera = ["dep:nokhwa", "dep:image"]
+vp8 = ["dep:vp8-encoder"]
+webrtc = ["dep:webrtc_rs", "dep:rtc", "dep:async-trait", "dep:bytes", "vp8"]
 
 [dependencies]
+async-trait = { version = "0.1", optional = true }
+bytes = { version = "1", optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg"], optional = true }
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-native"], optional = true }
+rtc = { version = "0.21.5", optional = true }
 thiserror = "2"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["rt", "sync"] }
+vp8-encoder = { version = "0.1.3", optional = true }
+webrtc_rs = { package = "webrtc", version = "0.21.5", optional = true }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
