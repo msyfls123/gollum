@@ -154,7 +154,7 @@ impl SettingView {
             .count();
         let licenses_group = SettingGroup::new()
             .title("Licenses")
-            .description("Open source software included in gollum")
+            .description("Direct third-party dependencies included in gollum")
             .item(
                 SettingItem::render(move |_options, _window, cx| {
                     v_flex()
@@ -183,7 +183,7 @@ impl SettingView {
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(format!(
-                                    "{license_count} third-party packages. Full license texts are available in THIRD_PARTY_LICENSES.md."
+                                    "{license_count} direct third-party dependencies. Full license texts are available in the corresponding crates."
                                 )),
                         )
                 })

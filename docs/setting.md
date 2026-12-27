@@ -95,14 +95,14 @@ Settings::new("settings")
 ### 5.2 Licenses group
 
 - 在 About 页面增加 `Licenses` 分组，列出项目使用的开源软件版权与许可证信息。
-- 需要覆盖实际使用的开源依赖（含直接依赖和需要披露的传递依赖），内容包括：
+- 范围限定为 workspace 下各 crate 及 `apps/desktop/Cargo.toml` 中直接声明的 `dependencies` 和 `dev-dependencies`（含 target-specific 依赖），不拆解传递依赖。内容包括：
   - 包名与版本
-  - 版权声明（copyright notice）
-  - 许可证名称
-  - 完整的许可证文本（必要时提供可滚动/点击查看的详情）
-- 许可证数据不应手工随意编造；仓库根目录维护由 Cargo 依赖元数据生成的 `THIRD_PARTY_LICENSES.md`，通过 `include_str!` 嵌入 `SettingView` 的 `Licenses` 分组，在固定高度的可滚动区域内展示。
-  - 条目包含包名、版本、许可证表达式、authors、从许可证文件提取的 copyright 行和仓库地址。
-  - 完整许可证文本保留在对应上游包/仓库中，UI 给出文件位置说明。
+  - 许可证表达式
+  - authors
+  - 仓库地址
+- 许可证数据不应手工随意编造；仓库根目录维护由 Cargo 元数据生成的 `THIRD_PARTY_LICENSES.md`，通过 `include_str!` 嵌入 `SettingView` 的 `Licenses` 分组，在固定高度的可滚动区域内展示。
+  - 使用 `python3 scripts/generate_third_party_licenses.py` 从 `cargo metadata` 重新生成，新增/删除直接依赖后运行一次即可。
+  - 完整许可证文本保留在对应上游包/仓库中。
 - 分组标题使用英文，例如 `Licenses` 或 `Open Source Licenses`；列表内容保持英文（许可证原文本身不翻译）。
 
 ## 6. 组件与目录约定

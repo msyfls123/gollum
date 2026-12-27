@@ -89,7 +89,7 @@ cargo check --workspace --all-targets --config 'source.ustc.registry="sparse+htt
     - `mod` — exports views and event types from `apps/desktop/src/views/mod.rs`.
   - `elements` — reusable GPUI element components (`apps/desktop/src/elements/`, including `default_avatar`). Place small, composable UI building blocks here when they are reused across views.
 - `apps/desktop/src/main.rs` contains the application entry point: it configures `QuitMode::LastWindowClosed` so closing the last window exits the app, initializes settings/theme and the controller before opening the startup window. The root bootstrap view lives in `apps/desktop/src/views/app.rs`.
-- `THIRD_PARTY_LICENSES.md` is the generated disclosure summary embedded by the `Licenses` settings group; regenerate it from Cargo metadata when dependencies change.
+- `THIRD_PARTY_LICENSES.md` is the generated disclosure summary of **direct** third-party dependencies declared in the workspace crates and `apps/desktop/Cargo.toml` (`dependencies` and `dev-dependencies`, excluding workspace-local path crates and transitive dependencies); it is embedded by the `Licenses` settings group. Regenerate it with `python3 scripts/generate_third_party_licenses.py` when direct dependencies change.
 - `docs/auth.md` is the authoritative authentication specification and design document (written in Chinese). Keep implementation consistent with it.
 - `docs/router.md` describes the root view switching, `MainView` `NavStack`, and `CommonView` `Router` architecture (written in Chinese). Keep implementation consistent with it.
 - `docs/setting.md` describes the settings view and theme preference design (written in Chinese); it is implemented.
@@ -172,7 +172,7 @@ Production API contract (see `docs/auth.md` for full details):
   - `General` has an `Appearance` group whose `Theme` item uses a horizontal `RadioGroup` for `Light` / `Dark` / `System`.
   - Theme changes apply immediately, persist to `<gollum data dir>/accounts/{id}/settings.json`, and restore when that account's window is shown; missing/invalid files fall back to `System`.
   - `System` follows window appearance changes through `Window::observe_window_appearance` installed at window creation.
-  - `About` shows the app version and a `Licenses` group rendering `THIRD_PARTY_LICENSES.md` in a scrollable area.
+  - `About` shows the app version and a `Licenses` group rendering the direct third-party dependency summary in `THIRD_PARTY_LICENSES.md` in a scrollable area.
   - The `Back` button is in the top bar directly above the settings sidebar; it emits `SettingViewEvent::Back` for `MainView` to pop the stack.
 
 ## Release / CI Notes
