@@ -14,9 +14,9 @@ use gollum_call::{
     CallMediaConfig, CallMediaSession, ConnectionState, ReconnectPolicy, RoomClientConfig,
     RoomSessionConfig,
 };
-use gollum_media::codec::Vp8Encoder;
+use gollum_media::codec::{OpusAudioDecoder, OpusAudioEncoder, Vp8Encoder};
 use gollum_media::core::{
-    MediaTimestamp, PixelFormat, VideoCodec, VideoEncodingConfig, VideoFrame,
+    AudioFrame, MediaTimestamp, PixelFormat, VideoCodec, VideoEncodingConfig, VideoFrame,
 };
 use gollum_media::webrtc::{
     IceCandidateInit as MediaIceCandidateInit, WebRtcConfig, WebRtcEvent, WebRtcPeer,
@@ -428,7 +428,17 @@ async fn join_media_session(
     ws: &mut FakeWsServer,
     local_video: bool,
 ) -> (CallMediaSession, AcceptedWs) {
-    let config = test_call_config(&http.base_url, &ws.url, local_video);
+    join_media_session_with(http, ws, local_video, false).await
+}
+
+async fn join_media_session_with(
+    http: &mut FakeHttpServer,
+    ws: &mut FakeWsServer,
+    local_video: bool,
+    local_audio: bool,
+) -> (CallMediaSession, AcceptedWs) {
+    let mut config = test_call_config(&http.base_url, &ws.url, local_video);
+    config.local_audio = local_audio;
     let session = CallMediaSession::spawn(config).expect("spawn media session");
     session.join(ROOM_ID, None).expect("send join command");
 
@@ -438,6 +448,17 @@ async fn join_media_session(
 
     let connection = ws.next_connection().await;
     (session, connection)
+}
+
+fn test_audio_frame() -> AudioFrame {
+    let mut data = Vec::with_capacity(960 * 2);
+    for index in 0..960 {
+        let sample = 0.4
+            * (2.0 * std::f32::consts::PI * 440.0 * index as f32 / 48_000.0).sin();
+        data.push(sample);
+        data.push(sample);
+    }
+    AudioFrame::stereo_48k(data)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1112,5 +1133,527 @@ async fn turn_credentials_failure_falls_back_to_default_stun() {
         Some("TURN credentials are unavailable. Using default STUN servers.")
     );
 
+    session.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rust_audio_is_sent_to_browser_answerer() {
+    let mut http = FakeHttpServer::start(vec![FakeResponse::json(
+        200,
+        &fixture_text("join-response.json"),
+    )]);
+    let mut ws = FakeWsServer::start().await;
+    let (session, mut connection) = join_media_session_with(&mut http, &mut ws, true, true).await;
+
+    connection.send_json(fixture_json("room-state.json")).await;
+    wait_call_snapshot(&session, |snapshot| {
+        snapshot.room.connection == ConnectionState::Connected
+    })
+    .await;
+
+    let (mut sink, mut stream) = connection.socket.split();
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
+    let writer_task = tokio::spawn(async move {
+        while let Some(value) = out_rx.recv().await {
+            if sink.send(Message::text(value.to_string())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let (browser_events_tx, mut browser_events_rx) = mpsc::unbounded_channel();
+    let mut browser =
+        WebRtcPeer::connect(WebRtcConfig::loopback(Vec::new()), browser_events_tx)
+            .await
+            .expect("browser peer");
+    let mut browser_audio_rx = browser.take_remote_audio().expect("browser remote audio");
+    let browser = Arc::new(Mutex::new(browser));
+
+    let ice_out = out_tx.clone();
+    let browser_ice_task = tokio::spawn(async move {
+        while let Some(event) = browser_events_rx.recv().await {
+            if let WebRtcEvent::LocalIceCandidate(candidate) = event {
+                let _ = ice_out.send(browser_ice_signal("user_789", &candidate));
+            }
+        }
+    });
+
+    out_tx
+        .send(json!({
+            "type": "participant-joined",
+            "participant": {
+                "userId": "user_789",
+                "email": "carol@example.com",
+                "role": "member",
+                "joinOrder": 3,
+                "joinedAt": "2026-12-23T01:02:00.000Z",
+                "online": true
+            }
+        }))
+        .expect("queue participant-joined");
+
+    let mut pending_rust_ice = Vec::new();
+    let offer_sdp = loop {
+        let message = next_client_message(&mut stream).await;
+        if message["type"] == "signal" && message["to"] == "user_789" {
+            match message["data"]["kind"].as_str() {
+                Some("offer") => {
+                    break message["data"]["sdp"]
+                        .as_str()
+                        .expect("offer sdp")
+                        .to_string();
+                }
+                Some("ice-candidate") => {
+                    pending_rust_ice.push(ice_candidate_from_json(&message["data"]));
+                }
+                _ => {}
+            }
+        }
+    };
+    assert!(offer_sdp.contains("m=audio"), "offer should include audio");
+    assert!(offer_sdp.contains("video"), "offer should include video");
+    assert!(offer_sdp.contains("opus"), "offer should include Opus");
+
+    let answer_sdp = {
+        let browser = browser.lock().await;
+        browser
+            .set_remote_offer(offer_sdp)
+            .await
+            .expect("browser remote offer");
+        browser.create_answer().await.expect("browser answer")
+    };
+    out_tx
+        .send(server_signal(
+            "user_789",
+            json!({ "kind": "answer", "sdp": answer_sdp }),
+        ))
+        .expect("queue answer");
+    for candidate in pending_rust_ice {
+        browser
+            .lock()
+            .await
+            .add_ice_candidate(candidate)
+            .await
+            .expect("browser add pending candidate");
+    }
+
+    let mut decoder = OpusAudioDecoder::new().expect("opus decoder");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut delivered = false;
+    while Instant::now() < deadline {
+        let _ = session.push_audio_frame(test_audio_frame());
+        pump_client_ice(&mut stream, &browser, "user_789", Duration::from_millis(25)).await;
+
+        while let Ok(packet) = browser_audio_rx.try_recv() {
+            if let Ok(frame) = decoder.decode(&packet.payload)
+                && frame.rms() > 0.01
+            {
+                delivered = true;
+            }
+        }
+        let snapshot = session.snapshot();
+        let outbound_audio = snapshot
+            .peers
+            .get("user_789")
+            .and_then(|peer| peer.stats.as_ref())
+            .and_then(|stats| stats.outbound_audio.as_ref())
+            .is_some_and(|audio| audio.bytes_sent > 0);
+        if delivered && outbound_audio {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        delivered,
+        "browser did not receive decoded Rust audio in time: snapshot={:?}",
+        session.snapshot()
+    );
+    assert!(
+        session
+            .snapshot()
+            .peers
+            .get("user_789")
+            .is_some_and(|peer| peer.local_audio),
+        "peer snapshot should report local audio"
+    );
+
+    // Turning the camera off must not affect microphone transmission.
+    while browser_audio_rx.try_recv().is_ok() {}
+    session.set_local_video(false).expect("disable local video");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut delivered_without_camera = false;
+    while Instant::now() < deadline {
+        let _ = session.push_audio_frame(test_audio_frame());
+        pump_client_ice(&mut stream, &browser, "user_789", Duration::from_millis(25)).await;
+        while let Ok(packet) = browser_audio_rx.try_recv() {
+            if let Ok(frame) = decoder.decode(&packet.payload)
+                && frame.rms() > 0.01
+            {
+                delivered_without_camera = true;
+            }
+        }
+        if delivered_without_camera {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        delivered_without_camera,
+        "browser did not receive Rust audio after disabling the camera: snapshot={:?}",
+        session.snapshot()
+    );
+
+    browser_ice_task.abort();
+    writer_task.abort();
+    browser.lock().await.close().await;
+    session.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn browser_audio_is_decoded_to_remote_audio_stream() {
+    let mut http = FakeHttpServer::start(vec![FakeResponse::json(
+        200,
+        &fixture_text("join-response.json"),
+    )]);
+    let mut ws = FakeWsServer::start().await;
+    let (mut session, mut connection) =
+        join_media_session_with(&mut http, &mut ws, false, false).await;
+    let mut remote_audio = session.take_remote_audio().expect("remote audio receiver");
+
+    connection.send_json(fixture_json("room-state.json")).await;
+    wait_call_snapshot(&session, |snapshot| {
+        snapshot.room.connection == ConnectionState::Connected
+    })
+    .await;
+
+    let (mut sink, mut stream) = connection.socket.split();
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
+    let writer_task = tokio::spawn(async move {
+        while let Some(value) = out_rx.recv().await {
+            if sink.send(Message::text(value.to_string())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let (browser_events_tx, mut browser_events_rx) = mpsc::unbounded_channel();
+    let browser = WebRtcPeer::connect(WebRtcConfig::loopback(Vec::new()), browser_events_tx)
+        .await
+        .expect("browser peer");
+    let browser = Arc::new(Mutex::new(browser));
+
+    let ice_out = out_tx.clone();
+    let browser_ice_task = tokio::spawn(async move {
+        while let Some(event) = browser_events_rx.recv().await {
+            if let WebRtcEvent::LocalIceCandidate(candidate) = event {
+                let _ = ice_out.send(browser_ice_signal("user_123", &candidate));
+            }
+        }
+    });
+
+    let browser_offer = {
+        let mut browser = browser.lock().await;
+        browser
+            .add_audio_track()
+            .await
+            .expect("browser audio track");
+        browser.create_offer().await.expect("browser offer")
+    };
+    out_tx
+        .send(server_signal(
+            "user_123",
+            json!({ "kind": "offer", "sdp": browser_offer }),
+        ))
+        .expect("queue browser offer");
+
+    let mut pending_rust_ice = Vec::new();
+    let answer_sdp = loop {
+        let message = next_client_message(&mut stream).await;
+        if message["type"] == "signal" && message["to"] == "user_123" {
+            match message["data"]["kind"].as_str() {
+                Some("answer") => {
+                    break message["data"]["sdp"]
+                        .as_str()
+                        .expect("answer sdp")
+                        .to_string();
+                }
+                Some("ice-candidate") => {
+                    pending_rust_ice.push(ice_candidate_from_json(&message["data"]));
+                }
+                _ => {}
+            }
+        }
+    };
+    browser
+        .lock()
+        .await
+        .set_remote_answer(answer_sdp)
+        .await
+        .expect("browser remote answer");
+    for candidate in pending_rust_ice {
+        browser
+            .lock()
+            .await
+            .add_ice_candidate(candidate)
+            .await
+            .expect("browser add pending candidate");
+    }
+
+    let mut encoder = OpusAudioEncoder::new(32_000).expect("opus encoder");
+    let encoded = encoder
+        .encode(&test_audio_frame())
+        .expect("encode audio");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut received = false;
+    while Instant::now() < deadline {
+        let _ = browser
+            .lock()
+            .await
+            .write_audio_frame(&encoded)
+            .await;
+        pump_client_ice(&mut stream, &browser, "user_123", Duration::from_millis(25)).await;
+        while let Ok(frame) = remote_audio.try_recv() {
+            assert_eq!(frame.sample_rate, 48_000);
+            assert_eq!(frame.channels, 2);
+            assert_eq!(frame.data.len(), 960 * 2);
+            if frame.rms() > 0.01 {
+                received = true;
+            }
+        }
+        if received {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        received,
+        "remote audio was not decoded in time: snapshot={:?}",
+        session.snapshot()
+    );
+
+    out_tx
+        .send(json!({
+            "type": "participant-left",
+            "userId": "user_123",
+            "reason": "left"
+        }))
+        .expect("queue participant-left");
+    wait_call_snapshot(&session, |snapshot| !snapshot.peers.contains_key("user_123")).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    while remote_audio.try_recv().is_ok() {}
+    let quiet = tokio::time::timeout(Duration::from_millis(300), remote_audio.recv())
+        .await
+        .is_err();
+    assert!(
+        quiet,
+        "remote audio should stop after participant-left"
+    );
+
+    browser_ice_task.abort();
+    writer_task.abort();
+    browser.lock().await.close().await;
+    session.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn enabling_audio_after_join_renegotiates_and_sends_audio() {
+    let mut http = FakeHttpServer::start(vec![FakeResponse::json(
+        200,
+        &fixture_text("join-response.json"),
+    )]);
+    let mut ws = FakeWsServer::start().await;
+    let (session, mut connection) = join_media_session_with(&mut http, &mut ws, false, false).await;
+
+    connection.send_json(fixture_json("room-state.json")).await;
+    wait_call_snapshot(&session, |snapshot| {
+        snapshot.room.connection == ConnectionState::Connected
+    })
+    .await;
+
+    let (mut sink, mut stream) = connection.socket.split();
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
+    let writer_task = tokio::spawn(async move {
+        while let Some(value) = out_rx.recv().await {
+            if sink.send(Message::text(value.to_string())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let (browser_events_tx, mut browser_events_rx) = mpsc::unbounded_channel();
+    let mut browser = WebRtcPeer::connect(WebRtcConfig::loopback(Vec::new()), browser_events_tx)
+        .await
+        .expect("browser peer");
+    let mut browser_audio_rx = browser.take_remote_audio().expect("browser remote audio");
+    let browser = Arc::new(Mutex::new(browser));
+
+    let ice_out = out_tx.clone();
+    let browser_ice_task = tokio::spawn(async move {
+        while let Some(event) = browser_events_rx.recv().await {
+            if let WebRtcEvent::LocalIceCandidate(candidate) = event {
+                let _ = ice_out.send(browser_ice_signal("user_123", &candidate));
+            }
+        }
+    });
+
+    // The browser already has a microphone and offers first; Rust joins and
+    // answers without local audio.
+    let browser_offer = {
+        let mut browser = browser.lock().await;
+        browser
+            .add_audio_track()
+            .await
+            .expect("browser audio track");
+        browser.create_offer().await.expect("browser offer")
+    };
+    out_tx
+        .send(server_signal(
+            "user_123",
+            json!({ "kind": "offer", "sdp": browser_offer }),
+        ))
+        .expect("queue browser offer");
+
+    let mut pending_rust_ice = Vec::new();
+    let answer_sdp = loop {
+        let message = next_client_message(&mut stream).await;
+        if message["type"] == "signal" && message["to"] == "user_123" {
+            match message["data"]["kind"].as_str() {
+                Some("answer") => {
+                    break message["data"]["sdp"]
+                        .as_str()
+                        .expect("answer sdp")
+                        .to_string();
+                }
+                Some("ice-candidate") => {
+                    pending_rust_ice.push(ice_candidate_from_json(&message["data"]));
+                }
+                _ => {}
+            }
+        }
+    };
+    browser
+        .lock()
+        .await
+        .set_remote_answer(answer_sdp)
+        .await
+        .expect("browser remote answer");
+    for candidate in pending_rust_ice {
+        browser
+            .lock()
+            .await
+            .add_ice_candidate(candidate)
+            .await
+            .expect("browser add pending candidate");
+    }
+
+    wait_call_snapshot(&session, |snapshot| {
+        snapshot
+            .peers
+            .get("user_123")
+            .is_some_and(|peer| peer.remote_description_set && !peer.local_audio)
+    })
+    .await;
+
+    // Starting the microphone after joining must report media-state and
+    // renegotiate the connection to send audio.
+    session.set_local_audio(true).expect("enable local audio");
+
+    let mut saw_microphone_state = false;
+    let mut pending_rust_ice = Vec::new();
+    let renegotiation_offer = loop {
+        let message = next_client_message(&mut stream).await;
+        match message["type"].as_str() {
+            Some("media-state") => {
+                if message["microphone"].as_bool() == Some(true) {
+                    saw_microphone_state = true;
+                }
+            }
+            Some("signal") if message["to"] == "user_123" => {
+                match message["data"]["kind"].as_str() {
+                    Some("offer") => {
+                        break message["data"]["sdp"]
+                            .as_str()
+                            .expect("offer sdp")
+                            .to_string();
+                    }
+                    Some("ice-candidate") => {
+                        pending_rust_ice.push(ice_candidate_from_json(&message["data"]));
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    };
+    assert!(
+        saw_microphone_state,
+        "media-state should report microphone=true"
+    );
+    assert!(
+        renegotiation_offer.contains("m=audio"),
+        "renegotiation offer should include audio"
+    );
+    assert!(
+        renegotiation_offer.contains("opus"),
+        "renegotiation offer should include Opus"
+    );
+
+    let renegotiation_answer = {
+        let browser = browser.lock().await;
+        browser
+            .set_remote_offer(renegotiation_offer)
+            .await
+            .expect("browser remote renegotiation offer");
+        browser.create_answer().await.expect("browser answer")
+    };
+    out_tx
+        .send(server_signal(
+            "user_123",
+            json!({ "kind": "answer", "sdp": renegotiation_answer }),
+        ))
+        .expect("queue renegotiation answer");
+    for candidate in pending_rust_ice {
+        browser
+            .lock()
+            .await
+            .add_ice_candidate(candidate)
+            .await
+            .expect("browser add pending candidate");
+    }
+
+    let mut decoder = OpusAudioDecoder::new().expect("opus decoder");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut delivered = false;
+    while Instant::now() < deadline {
+        let _ = session.push_audio_frame(test_audio_frame());
+        pump_client_ice(&mut stream, &browser, "user_123", Duration::from_millis(25)).await;
+        while let Ok(packet) = browser_audio_rx.try_recv() {
+            if let Ok(frame) = decoder.decode(&packet.payload)
+                && frame.rms() > 0.01
+            {
+                delivered = true;
+            }
+        }
+        let snapshot = session.snapshot();
+        let outbound_audio = snapshot
+            .peers
+            .get("user_123")
+            .and_then(|peer| peer.stats.as_ref())
+            .and_then(|stats| stats.outbound_audio.as_ref())
+            .is_some_and(|audio| audio.bytes_sent > 0);
+        if delivered && outbound_audio {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        delivered,
+        "browser did not receive decoded Rust audio after enabling the microphone: snapshot={:?}",
+        session.snapshot()
+    );
+
+    browser_ice_task.abort();
+    writer_task.abort();
+    browser.lock().await.close().await;
     session.shutdown().await;
 }

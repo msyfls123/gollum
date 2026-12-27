@@ -17,14 +17,15 @@
 //! a valid answer.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gollum_auth::auth::SessionCookie;
-use gollum_media::codec::Vp8Encoder;
+use gollum_media::audio::{AUDIO_FRAME_DURATION, AudioFrame, RemoteAudioMixer, RemoteAudioPacket};
+use gollum_media::codec::{OpusAudioEncoder, Vp8Encoder};
 use gollum_media::core::{
-    EncodedVideoFrame, MediaError, VideoCodec, VideoEncodingConfig, VideoFrame,
+    EncodedAudioFrame, EncodedVideoFrame, MediaError, VideoCodec, VideoEncodingConfig, VideoFrame,
 };
 use gollum_media::webrtc::{
     IceCandidateInit as MediaIceCandidateInit, IceConnectionState, IceServerConfig, MediaKind,
@@ -52,6 +53,27 @@ pub const DEFAULT_STATS_INTERVAL: Duration = Duration::from_secs(5);
 /// Default maximum VP8 video bitrate (720p target).
 pub const DEFAULT_VIDEO_BITRATE_BPS: u32 = 1_500_000;
 
+/// Default Opus audio bitrate. Audio is prioritised over video under
+/// congestion, so it keeps a small fixed budget.
+pub const DEFAULT_AUDIO_BITRATE_BPS: u32 = 32_000;
+
+/// Minimum video bitrate retained while audio is active and bandwidth is
+/// constrained (before video is paused entirely).
+pub const AUDIO_PRIORITY_VIDEO_FLOOR_BPS: u32 = 150_000;
+
+/// Remote receiver packet-loss fraction above which video is degraded to
+/// protect audio.
+pub const CONGESTION_LOSS_THRESHOLD: f64 = 0.10;
+/// Remote receiver round-trip time (seconds) above which video is degraded.
+pub const CONGESTION_RTT_THRESHOLD_SECS: f64 = 0.5;
+/// Selected-pair available outgoing bitrate below which video is degraded.
+pub const CONGESTION_MIN_AVAILABLE_BITRATE_BPS: f64 = 500_000.0;
+/// Number of consecutive congested polls before video is paused.
+const VIDEO_DEGRADE_POLLS: u8 = 1;
+const VIDEO_PAUSE_POLLS: u8 = 2;
+/// Number of consecutive healthy polls before video is restored.
+const VIDEO_RECOVER_POLLS: u8 = 3;
+
 fn default_ice_servers() -> Vec<IceServerConfig> {
     DEFAULT_STUN_URLS
         .iter()
@@ -71,12 +93,16 @@ pub struct CallMediaConfig {
     /// Adds a local VP8 video track when true; otherwise negotiates a
     /// receive-only video transceiver.
     pub local_video: bool,
+    /// Adds a local Opus audio track when true; otherwise negotiates a
+    /// receive-only audio transceiver.
+    pub local_audio: bool,
     pub local_udp_addrs: Vec<String>,
     /// When `Some`, these ICE servers are used verbatim and `/api/turn-credentials`
     /// is not requested. Tests use `Some(Vec::new())` with loopback sockets.
     pub ice_servers_override: Option<Vec<IceServerConfig>>,
     pub stats_interval: Duration,
     pub video_bitrate_bps: u32,
+    pub audio_bitrate_bps: u32,
 }
 
 impl CallMediaConfig {
@@ -85,10 +111,12 @@ impl CallMediaConfig {
             room,
             relay_only: false,
             local_video: false,
+            local_audio: false,
             local_udp_addrs: vec!["0.0.0.0:0".to_string()],
             ice_servers_override: None,
             stats_interval: DEFAULT_STATS_INTERVAL,
             video_bitrate_bps: DEFAULT_VIDEO_BITRATE_BPS,
+            audio_bitrate_bps: DEFAULT_AUDIO_BITRATE_BPS,
         }
     }
 
@@ -115,6 +143,7 @@ pub struct PeerCallSnapshot {
     pub polite: bool,
     pub remote_description_set: bool,
     pub local_video: bool,
+    pub local_audio: bool,
     pub stats: Option<PeerStats>,
     pub remote_packets_received: u64,
 }
@@ -128,6 +157,7 @@ impl Default for PeerCallSnapshot {
             polite: false,
             remote_description_set: false,
             local_video: false,
+            local_audio: false,
             stats: None,
             remote_packets_received: 0,
         }
@@ -140,6 +170,9 @@ pub struct CallSnapshot {
     pub room: RoomSnapshot,
     pub peers: BTreeMap<String, PeerCallSnapshot>,
     pub relay: bool,
+    /// True while video is reduced or paused to keep audio reliable under
+    /// limited bandwidth.
+    pub video_degraded: bool,
     pub notice: Option<String>,
 }
 
@@ -170,6 +203,8 @@ enum CallCommand {
     },
     Leave,
     SetLocalVideo(bool),
+    SetLocalAudio(bool),
+    SetMicrophoneMuted(bool),
     Shutdown,
 }
 
@@ -198,13 +233,29 @@ impl VideoFrameSink {
     }
 }
 
+/// Cloneable handle for pushing 20 ms microphone frames into the Opus
+/// encoder. Audio uses an unbounded channel so video backpressure never drops
+/// or blocks audio.
+#[derive(Clone)]
+pub struct AudioFrameSink {
+    tx: std::sync::mpsc::Sender<AudioFrame>,
+}
+
+impl AudioFrameSink {
+    pub fn try_push(&self, frame: AudioFrame) -> bool {
+        self.tx.send(frame).is_ok()
+    }
+}
+
 /// CallRoom session with WebRTC media transport.
 pub struct CallMediaSession {
     commands: mpsc::UnboundedSender<CallCommand>,
     events: mpsc::UnboundedReceiver<CallEvent>,
     state: watch::Receiver<CallSnapshot>,
     frame_sink: Option<VideoFrameSink>,
+    audio_sink: Option<AudioFrameSink>,
     remote_videos: watch::Receiver<BTreeMap<String, Arc<VideoFrame>>>,
+    remote_audio: Option<mpsc::UnboundedReceiver<AudioFrame>>,
     task: JoinHandle<()>,
 }
 
@@ -223,24 +274,43 @@ impl CallMediaSession {
         let (state_tx, state_rx) = watch::channel(CallSnapshot::default());
         let (peer_event_tx, peer_event_rx) = mpsc::unbounded_channel();
         let (encoded_tx, encoded_rx) = mpsc::channel::<EncoderOutput>(8);
+        let (encoded_audio_tx, encoded_audio_rx) = mpsc::channel::<AudioEncoderOutput>(32);
         let (remote_videos_tx, remote_videos_rx) =
             watch::channel::<BTreeMap<String, Arc<VideoFrame>>>(BTreeMap::new());
         let (remote_video_event_tx, remote_video_event_rx) = mpsc::unbounded_channel();
         let keyframe_request = Arc::new(AtomicBool::new(false));
-        let (raw_tx, raw_rx) = std::sync::mpsc::sync_channel::<VideoFrame>(1);
         let bitrate_bps = config.video_bitrate_bps;
+        let audio_bitrate_bps = config.audio_bitrate_bps;
+        let video_bitrate_limit = Arc::new(AtomicU32::new(bitrate_bps.max(1)));
+        let video_paused = Arc::new(AtomicBool::new(false));
+        let microphone_muted = Arc::new(AtomicBool::new(false));
+        let (raw_tx, raw_rx) = std::sync::mpsc::sync_channel::<VideoFrame>(1);
         spawn_encoder_worker(
             raw_rx,
             encoded_tx,
             bitrate_bps,
             Arc::clone(&keyframe_request),
+            Arc::clone(&video_bitrate_limit),
+            Arc::clone(&video_paused),
         );
         let frame_sink = Some(VideoFrameSink {
             tx: raw_tx,
             dropped: Arc::new(AtomicU64::new(0)),
         });
+        let (raw_audio_tx, raw_audio_rx) = std::sync::mpsc::channel::<AudioFrame>();
+        spawn_audio_encoder_worker(
+            raw_audio_rx,
+            encoded_audio_tx,
+            audio_bitrate_bps,
+            Arc::clone(&microphone_muted),
+        );
+        let audio_sink = Some(AudioFrameSink { tx: raw_audio_tx });
+        let (audio_mixer_tx, audio_mixer_rx) = mpsc::unbounded_channel::<AudioMixerCommand>();
+        let (remote_audio_tx, remote_audio_rx) = mpsc::unbounded_channel::<AudioFrame>();
+        runtime.spawn(remote_audio_mixer_loop(audio_mixer_rx, remote_audio_tx));
 
         let local_video = config.local_video;
+        let local_audio = config.local_audio;
         let actor = MediaActor {
             config,
             room,
@@ -253,17 +323,24 @@ impl CallMediaSession {
             ice_servers: Vec::new(),
             last_reported_relay: false,
             local_video,
+            local_audio,
+            microphone_muted,
             keyframe_request,
             peer_event_tx,
             remote_video_event_tx,
             remote_videos_tx,
             remote_videos: BTreeMap::new(),
+            audio_mixer_tx,
+            video_bitrate_limit,
+            video_paused,
+            video_policy: AudioPriorityPolicy::new(bitrate_bps.max(1)),
         };
         let task = runtime.spawn(actor.run(
             command_rx,
             room_events,
             peer_event_rx,
             encoded_rx,
+            encoded_audio_rx,
             remote_video_event_rx,
         ));
 
@@ -272,7 +349,9 @@ impl CallMediaSession {
             events: event_rx,
             state: state_rx,
             frame_sink,
+            audio_sink,
             remote_videos: remote_videos_rx,
+            remote_audio: Some(remote_audio_rx),
             task,
         })
     }
@@ -314,6 +393,23 @@ impl CallMediaSession {
             .map_err(|_| RoomError::Closed)
     }
 
+    /// Enables or disables sending local audio for the active call. Enabling
+    /// adds a local Opus track to existing peers and renegotiates them when
+    /// needed; disabling stops writing audio frames.
+    pub fn set_local_audio(&self, enabled: bool) -> Result<(), RoomError> {
+        self.commands
+            .send(CallCommand::SetLocalAudio(enabled))
+            .map_err(|_| RoomError::Closed)
+    }
+
+    /// Mutes/unmutes the local microphone while keeping the audio track and
+    /// capture device active (the encoder sends silent Opus frames).
+    pub fn set_microphone_muted(&self, muted: bool) -> Result<(), RoomError> {
+        self.commands
+            .send(CallCommand::SetMicrophoneMuted(muted))
+            .map_err(|_| RoomError::Closed)
+    }
+
     /// Pushes a raw camera frame into the local VP8 encoder. Returns false when
     /// no local video track is configured or the encoder queue is full.
     pub fn push_video_frame(&self, frame: VideoFrame) -> bool {
@@ -324,6 +420,24 @@ impl CallMediaSession {
 
     pub fn frame_sink(&self) -> Option<VideoFrameSink> {
         self.frame_sink.clone()
+    }
+
+    /// Pushes a raw 48 kHz stereo microphone frame into the local Opus
+    /// encoder. Audio is never dropped because of video backpressure.
+    pub fn push_audio_frame(&self, frame: AudioFrame) -> bool {
+        self.audio_sink
+            .as_ref()
+            .is_some_and(|sink| sink.try_push(frame))
+    }
+
+    pub fn audio_sink(&self) -> Option<AudioFrameSink> {
+        self.audio_sink.clone()
+    }
+
+    /// Takes the mixed decoded remote audio receiver. Only one consumer is
+    /// allowed; subsequent calls return `None`.
+    pub fn take_remote_audio(&mut self) -> Option<mpsc::UnboundedReceiver<AudioFrame>> {
+        self.remote_audio.take()
     }
 
     pub async fn recv(&mut self) -> Option<CallEvent> {
@@ -368,6 +482,22 @@ enum EncoderOutput {
 }
 
 #[derive(Debug, Clone)]
+enum AudioEncoderOutput {
+    Frame(EncodedAudioFrame),
+    Error(MediaError),
+}
+
+enum AudioMixerCommand {
+    Packet {
+        user_id: String,
+        packet: RemoteAudioPacket,
+    },
+    RemovePeer(String),
+    Clear,
+    Shutdown,
+}
+
+#[derive(Debug, Clone)]
 struct PeerWebRtcEvent {
     user_id: String,
     event: WebRtcEvent,
@@ -382,6 +512,7 @@ struct PeerEntry {
     peer: WebRtcPeer,
     forward_task: JoinHandle<()>,
     remote_video_task: JoinHandle<()>,
+    audio_forward_task: JoinHandle<()>,
     signaling_state: SignalingState,
     connection_state: PeerConnectionState,
     ice_connection_state: IceConnectionState,
@@ -389,6 +520,7 @@ struct PeerEntry {
     remote_description_set: bool,
     pending_candidates: VecDeque<MediaIceCandidateInit>,
     local_video: bool,
+    local_audio: bool,
     ice_restart_pending: bool,
     renegotiate_pending: bool,
     stats: Option<PeerStats>,
@@ -407,11 +539,17 @@ struct MediaActor {
     ice_servers: Vec<IceServerConfig>,
     last_reported_relay: bool,
     local_video: bool,
+    local_audio: bool,
+    microphone_muted: Arc<AtomicBool>,
     keyframe_request: Arc<AtomicBool>,
     peer_event_tx: mpsc::UnboundedSender<PeerWebRtcEvent>,
     remote_video_event_tx: mpsc::UnboundedSender<PeerRemoteVideoEvent>,
     remote_videos_tx: watch::Sender<BTreeMap<String, Arc<VideoFrame>>>,
     remote_videos: BTreeMap<String, Arc<VideoFrame>>,
+    audio_mixer_tx: mpsc::UnboundedSender<AudioMixerCommand>,
+    video_bitrate_limit: Arc<AtomicU32>,
+    video_paused: Arc<AtomicBool>,
+    video_policy: AudioPriorityPolicy,
 }
 
 impl MediaActor {
@@ -468,6 +606,7 @@ impl MediaActor {
         mut room_events: mpsc::UnboundedReceiver<RoomEvent>,
         mut peer_events: mpsc::UnboundedReceiver<PeerWebRtcEvent>,
         mut encoded_frames: mpsc::Receiver<EncoderOutput>,
+        mut encoded_audio_frames: mpsc::Receiver<AudioEncoderOutput>,
         mut remote_video_events: mpsc::UnboundedReceiver<PeerRemoteVideoEvent>,
     ) {
         let interval = self
@@ -477,9 +616,24 @@ impl MediaActor {
         let mut stats_interval = tokio::time::interval(interval);
         stats_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut encoded_open = true;
+        let mut encoded_audio_open = true;
 
         loop {
             tokio::select! {
+                // Audio has strict priority over video: encoded audio is
+                // always written before any pending video frame or stats work.
+                biased;
+                encoded_audio = encoded_audio_frames.recv(), if encoded_audio_open => {
+                    match encoded_audio {
+                        Some(AudioEncoderOutput::Frame(frame)) => {
+                            self.handle_encoded_audio_frame(frame).await;
+                        }
+                        Some(AudioEncoderOutput::Error(error)) => {
+                            self.emit(CallEvent::MediaError(error));
+                        }
+                        None => encoded_audio_open = false,
+                    }
+                }
                 command = commands.recv() => {
                     match command {
                         Some(CallCommand::Join { room_id, password }) => {
@@ -489,9 +643,16 @@ impl MediaActor {
                         Some(CallCommand::SetLocalVideo(enabled)) => {
                             self.handle_set_local_video(enabled).await;
                         }
+                        Some(CallCommand::SetLocalAudio(enabled)) => {
+                            self.handle_set_local_audio(enabled).await;
+                        }
+                        Some(CallCommand::SetMicrophoneMuted(muted)) => {
+                            self.handle_set_microphone_muted(muted).await;
+                        }
                         Some(CallCommand::Shutdown) | None => {
                             self.cleanup_all_peers().await;
                             self.orphan_candidates.clear();
+                            let _ = self.audio_mixer_tx.send(AudioMixerCommand::Shutdown);
                             let _ = self.room.leave().await;
                             return;
                         }
@@ -550,6 +711,11 @@ impl MediaActor {
         self.orphan_candidates.clear();
         self.last_reported_relay = false;
         self.snapshot = CallSnapshot::default();
+        self.microphone_muted.store(false, Ordering::Relaxed);
+        self.video_policy = AudioPriorityPolicy::new(self.config.video_bitrate_bps.max(1));
+        self.video_bitrate_limit
+            .store(self.config.video_bitrate_bps.max(1), Ordering::Relaxed);
+        self.video_paused.store(false, Ordering::Relaxed);
         self.publish_snapshot();
 
         self.ice_servers = self.fetch_ice_servers().await;
@@ -588,8 +754,9 @@ impl MediaActor {
     }
 
     async fn send_media_state(&mut self) {
+        let microphone = self.local_audio && !self.microphone_muted.load(Ordering::Relaxed);
         if self.snapshot.room.connection == ConnectionState::Connected
-            && let Err(error) = self.room.send_media_state(self.local_video, false).await
+            && let Err(error) = self.room.send_media_state(self.local_video, microphone).await
         {
             self.emit(CallEvent::Room(RoomEvent::Error(error)));
         }
@@ -608,6 +775,53 @@ impl MediaActor {
         let user_ids: Vec<String> = self.peers.keys().cloned().collect();
         for user_id in user_ids {
             self.enable_peer_video(&user_id).await;
+        }
+    }
+
+    async fn handle_set_local_audio(&mut self, enabled: bool) {
+        let changed = self.local_audio != enabled;
+        self.local_audio = enabled;
+        if changed {
+            self.send_media_state().await;
+            self.apply_audio_priority_policy();
+        }
+        if !enabled {
+            return;
+        }
+        let user_ids: Vec<String> = self.peers.keys().cloned().collect();
+        for user_id in user_ids {
+            self.enable_peer_audio(&user_id).await;
+        }
+    }
+
+    async fn handle_set_microphone_muted(&mut self, muted: bool) {
+        if self.microphone_muted.swap(muted, Ordering::Relaxed) != muted {
+            self.send_media_state().await;
+        }
+    }
+
+    async fn enable_peer_audio(&mut self, user_id: &str) {
+        let needs_track = self
+            .peers
+            .get(user_id)
+            .is_some_and(|entry| !entry.local_audio);
+        if !needs_track {
+            return;
+        }
+        let result = match self.peers.get_mut(user_id) {
+            Some(entry) => entry.peer.add_audio_track().await,
+            None => return,
+        };
+        match result {
+            Ok(()) => {
+                if let Some(entry) = self.peers.get_mut(user_id) {
+                    entry.local_audio = true;
+                }
+                self.sync_peer_snapshots();
+                self.publish_snapshot();
+                self.renegotiate_peer(user_id).await;
+            }
+            Err(error) => self.emit(CallEvent::MediaError(error)),
         }
     }
 
@@ -674,6 +888,8 @@ impl MediaActor {
         self.orphan_candidates.clear();
         self.last_reported_relay = false;
         self.snapshot.relay = false;
+        self.snapshot.video_degraded = false;
+        let _ = self.audio_mixer_tx.send(AudioMixerCommand::Clear);
         self.publish_snapshot();
         if let Err(error) = self.room.leave().await {
             self.emit(CallEvent::Room(RoomEvent::Error(error)));
@@ -734,6 +950,7 @@ impl MediaActor {
                     self.remote_videos.clear();
                     self.publish_remote_videos();
                 }
+                let _ = self.audio_mixer_tx.send(AudioMixerCommand::Clear);
             }
             _ => {}
         }
@@ -776,17 +993,22 @@ impl MediaActor {
             self.remote_videos.clear();
             self.publish_remote_videos();
         }
+        let _ = self.audio_mixer_tx.send(AudioMixerCommand::Clear);
     }
 
     async fn remove_peer(&mut self, user_id: &str) {
         if let Some(entry) = self.peers.remove(user_id) {
             entry.forward_task.abort();
             entry.remote_video_task.abort();
+            entry.audio_forward_task.abort();
             entry.peer.close().await;
             self.sync_peer_snapshots();
             self.publish_snapshot();
         }
         self.remove_remote_video(user_id);
+        let _ = self
+            .audio_mixer_tx
+            .send(AudioMixerCommand::RemovePeer(user_id.to_string()));
     }
 
     fn sync_peer_snapshots(&mut self) {
@@ -804,6 +1026,7 @@ impl MediaActor {
                         polite: is_polite(&self_id, user_id),
                         remote_description_set: entry.remote_description_set,
                         local_video: entry.local_video,
+                        local_audio: entry.local_audio,
                         stats: entry.stats.clone(),
                         remote_packets_received: entry.remote_packets_received,
                     },
@@ -820,7 +1043,8 @@ impl MediaActor {
             relay_only: self.config.relay_only,
             local_udp_addrs: self.config.local_udp_addrs.clone(),
         };
-        let peer = WebRtcPeer::connect(webrtc_config, event_tx).await?;
+        let mut peer = WebRtcPeer::connect(webrtc_config, event_tx).await?;
+        let remote_audio_rx = peer.take_remote_audio();
         let forward_tx = self.peer_event_tx.clone();
         let owner = user_id.to_string();
         let forward_task = tokio::spawn(async move {
@@ -853,6 +1077,24 @@ impl MediaActor {
                 }
             }
         });
+        let audio_mixer_tx = self.audio_mixer_tx.clone();
+        let audio_owner = user_id.to_string();
+        let audio_forward_task = tokio::spawn(async move {
+            let Some(mut remote_audio_rx) = remote_audio_rx else {
+                return;
+            };
+            while let Some(packet) = remote_audio_rx.recv().await {
+                if audio_mixer_tx
+                    .send(AudioMixerCommand::Packet {
+                        user_id: audio_owner.clone(),
+                        packet,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
         let pending_candidates = self
             .orphan_candidates
             .remove(user_id)
@@ -861,6 +1103,7 @@ impl MediaActor {
             peer,
             forward_task,
             remote_video_task,
+            audio_forward_task,
             signaling_state: SignalingState::Stable,
             connection_state: PeerConnectionState::New,
             ice_connection_state: IceConnectionState::New,
@@ -868,6 +1111,7 @@ impl MediaActor {
             remote_description_set: false,
             pending_candidates,
             local_video: false,
+            local_audio: false,
             ice_restart_pending: false,
             renegotiate_pending: false,
             stats: None,
@@ -885,7 +1129,12 @@ impl MediaActor {
                 .add_recvonly_transceiver(MediaKind::Video)
                 .await?;
         }
-        entry.peer.add_recvonly_transceiver(MediaKind::Audio).await?;
+        if self.local_audio {
+            entry.peer.add_audio_track().await?;
+            entry.local_audio = true;
+        } else {
+            entry.peer.add_recvonly_transceiver(MediaKind::Audio).await?;
+        }
         Ok(())
     }
 
@@ -901,6 +1150,8 @@ impl MediaActor {
         };
         if let Err(error) = self.prepare_offerer_media(&mut entry).await {
             entry.forward_task.abort();
+            entry.remote_video_task.abort();
+            entry.audio_forward_task.abort();
             entry.peer.close().await;
             self.emit(CallEvent::MediaError(error));
             return;
@@ -911,6 +1162,8 @@ impl MediaActor {
             Ok(sdp) => sdp,
             Err(error) => {
                 entry.forward_task.abort();
+                entry.remote_video_task.abort();
+                entry.audio_forward_task.abort();
                 entry.peer.close().await;
                 self.emit(CallEvent::MediaError(error));
                 return;
@@ -980,8 +1233,29 @@ impl MediaActor {
             entry.making_offer = false;
         }
 
-        // Attach the local track after applying the remote offer so it binds to
-        // the offered video transceiver.
+        // Attach local tracks after applying the remote offer so they bind to
+        // the offered transceivers. Audio is attached first because audio has
+        // priority over video.
+        if self.local_audio {
+            let needs_track = self
+                .peers
+                .get(user_id)
+                .is_some_and(|entry| !entry.local_audio);
+            if needs_track {
+                let result = match self.peers.get_mut(user_id) {
+                    Some(entry) => entry.peer.add_audio_track().await,
+                    None => Ok(()),
+                };
+                match result {
+                    Ok(()) => {
+                        if let Some(entry) = self.peers.get_mut(user_id) {
+                            entry.local_audio = true;
+                        }
+                    }
+                    Err(error) => self.emit(CallEvent::MediaError(error)),
+                }
+            }
+        }
         if self.local_video {
             let needs_track = self
                 .peers
@@ -1235,6 +1509,29 @@ impl MediaActor {
         }
     }
 
+    async fn handle_encoded_audio_frame(&mut self, frame: EncodedAudioFrame) {
+        if !self.local_audio {
+            return;
+        }
+        let user_ids: Vec<String> = self
+            .peers
+            .iter()
+            .filter(|(_, entry)| {
+                entry.local_audio && entry.remote_description_set && !entry.making_offer
+            })
+            .map(|(user_id, _)| user_id.clone())
+            .collect();
+        for user_id in user_ids {
+            let result = match self.peers.get_mut(&user_id) {
+                Some(entry) => entry.peer.write_audio_frame(&frame).await,
+                None => continue,
+            };
+            if let Err(error) = result {
+                self.emit(CallEvent::MediaError(error));
+            }
+        }
+    }
+
     async fn handle_encoded_frame(&mut self, frame: EncodedVideoFrame) {
         let duration = sample_duration(&frame);
         let user_ids: Vec<String> = self
@@ -1278,7 +1575,22 @@ impl MediaActor {
         }
         self.sync_peer_snapshots();
         self.update_relay_state().await;
+        self.apply_audio_priority_policy();
         self.publish_snapshot();
+    }
+
+    fn apply_audio_priority_policy(&mut self) {
+        let congested = self
+            .peers
+            .values()
+            .any(|entry| entry.stats.as_ref().is_some_and(peer_is_congested));
+        let decision = self.video_policy.update(self.local_audio, congested);
+        self.video_bitrate_limit
+            .store(decision.bitrate_limit_bps.max(1), Ordering::Relaxed);
+        self.video_paused.store(decision.pause_video, Ordering::Relaxed);
+        if self.snapshot.video_degraded != decision.degraded {
+            self.snapshot.video_degraded = decision.degraded;
+        }
     }
 
     async fn update_relay_state(&mut self) {
@@ -1474,25 +1786,33 @@ fn spawn_encoder_worker(
     out: mpsc::Sender<EncoderOutput>,
     max_bitrate_bps: u32,
     keyframe_request: Arc<AtomicBool>,
+    video_bitrate_limit: Arc<AtomicU32>,
+    video_paused: Arc<AtomicBool>,
 ) {
     let _ = std::thread::Builder::new()
         .name("gollum-vp8-encoder".to_string())
         .spawn(move || {
             let mut encoder: Option<Vp8Encoder> = None;
+            let mut base_bitrate = max_bitrate_bps.max(1);
+            let mut active_bitrate = 0_u32;
+            let mut was_paused = false;
             let mut last_micros: Option<u64> = None;
             let mut average_delta_micros: Option<f64> = None;
             while let Ok(frame) = raw_rx.recv() {
                 if encoder.is_none() {
+                    base_bitrate = bitrate_for_format(
+                        frame.width,
+                        frame.height,
+                        max_bitrate_bps,
+                    );
+                    let limit = video_bitrate_limit.load(Ordering::Relaxed).max(1);
+                    active_bitrate = base_bitrate.min(limit);
                     let config = VideoEncodingConfig {
                         codec: VideoCodec::Vp8,
                         width: frame.width,
                         height: frame.height,
                         fps: frame_fps(&frame),
-                        bitrate_bps: bitrate_for_format(
-                            frame.width,
-                            frame.height,
-                            max_bitrate_bps,
-                        ),
+                        bitrate_bps: active_bitrate,
                     };
                     match Vp8Encoder::new(config) {
                         Ok(active) => encoder = Some(active),
@@ -1505,6 +1825,25 @@ fn spawn_encoder_worker(
                 let Some(active) = encoder.as_mut() else {
                     continue;
                 };
+                let limit = video_bitrate_limit.load(Ordering::Relaxed).max(1);
+                let desired_bitrate = base_bitrate.min(limit);
+                if desired_bitrate != active_bitrate {
+                    active_bitrate = desired_bitrate;
+                    if let Err(error) = active.set_bitrate(desired_bitrate) {
+                        let _ = out.blocking_send(EncoderOutput::Error(error));
+                        return;
+                    }
+                    active.request_keyframe();
+                }
+                let paused = video_paused.load(Ordering::Relaxed);
+                if paused {
+                    was_paused = true;
+                    continue;
+                }
+                if was_paused {
+                    was_paused = false;
+                    active.request_keyframe();
+                }
                 if let Some(fps) =
                     update_fps_estimate(&mut last_micros, &mut average_delta_micros, &frame)
                     && fps.abs_diff(active.fps()) >= 2
@@ -1536,6 +1875,166 @@ fn spawn_encoder_worker(
                 }
             }
         });
+}
+
+fn spawn_audio_encoder_worker(
+    raw_rx: std::sync::mpsc::Receiver<AudioFrame>,
+    out: mpsc::Sender<AudioEncoderOutput>,
+    bitrate_bps: u32,
+    muted: Arc<AtomicBool>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("gollum-opus-encoder".to_string())
+        .spawn(move || {
+            let mut encoder = match OpusAudioEncoder::new(bitrate_bps) {
+                Ok(encoder) => encoder,
+                Err(error) => {
+                    let _ = out.blocking_send(AudioEncoderOutput::Error(error));
+                    return;
+                }
+            };
+            while let Ok(frame) = raw_rx.recv() {
+                let frame = if muted.load(Ordering::Relaxed) {
+                    AudioFrame::stereo_48k(vec![0.0; frame.data.len()])
+                } else {
+                    frame
+                };
+                match encoder.encode(&frame) {
+                    Ok(encoded) => {
+                        if out
+                            .blocking_send(AudioEncoderOutput::Frame(encoded))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        if out
+                            .blocking_send(AudioEncoderOutput::Error(error))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+}
+
+async fn remote_audio_mixer_loop(
+    mut commands: mpsc::UnboundedReceiver<AudioMixerCommand>,
+    output: mpsc::UnboundedSender<AudioFrame>,
+) {
+    let mut mixer = RemoteAudioMixer::new();
+    let mut ticker = tokio::time::interval(AUDIO_FRAME_DURATION);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first interval tick is immediate; start the 20 ms clock after it.
+    ticker.tick().await;
+    loop {
+        tokio::select! {
+            biased;
+            command = commands.recv() => match command {
+                Some(AudioMixerCommand::Packet { user_id, packet }) => {
+                    mixer.push_packet(&user_id, packet, Instant::now());
+                }
+                Some(AudioMixerCommand::RemovePeer(user_id)) => mixer.remove_peer(&user_id),
+                Some(AudioMixerCommand::Clear) => mixer.clear(),
+                Some(AudioMixerCommand::Shutdown) | None => break,
+            },
+            _ = ticker.tick() => {
+                if let Some(frame) = mixer.tick(Instant::now())
+                    && output.send(frame).is_err()
+                {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn peer_is_congested(stats: &PeerStats) -> bool {
+    if stats.remote_fraction_lost > CONGESTION_LOSS_THRESHOLD
+        || stats.remote_round_trip_time > CONGESTION_RTT_THRESHOLD_SECS
+    {
+        return true;
+    }
+    stats.selected_pair.as_ref().is_some_and(|pair| {
+        pair.available_outgoing_bitrate > 0.0
+            && pair.available_outgoing_bitrate < CONGESTION_MIN_AVAILABLE_BITRATE_BPS
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PriorityDecision {
+    bitrate_limit_bps: u32,
+    pause_video: bool,
+    degraded: bool,
+}
+
+/// Audio-first bandwidth policy: when local audio is active and the peer
+/// reports congestion, video is first capped to a low floor and then paused
+/// entirely, while the audio stream keeps its fixed low-bitrate path. Video is
+/// restored only after several healthy polls in a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AudioPriorityPolicy {
+    max_video_bitrate_bps: u32,
+    degraded: bool,
+    paused: bool,
+    congested_polls: u8,
+    healthy_polls: u8,
+}
+
+impl AudioPriorityPolicy {
+    fn new(max_video_bitrate_bps: u32) -> Self {
+        Self {
+            max_video_bitrate_bps: max_video_bitrate_bps.max(1),
+            degraded: false,
+            paused: false,
+            congested_polls: 0,
+            healthy_polls: 0,
+        }
+    }
+
+    fn update(&mut self, audio_active: bool, congested: bool) -> PriorityDecision {
+        if !audio_active {
+            self.degraded = false;
+            self.paused = false;
+            self.congested_polls = 0;
+            self.healthy_polls = 0;
+            return PriorityDecision {
+                bitrate_limit_bps: self.max_video_bitrate_bps,
+                pause_video: false,
+                degraded: false,
+            };
+        }
+        if congested {
+            self.congested_polls = self.congested_polls.saturating_add(1);
+            self.healthy_polls = 0;
+            if self.congested_polls >= VIDEO_DEGRADE_POLLS {
+                self.degraded = true;
+            }
+            if self.congested_polls >= VIDEO_PAUSE_POLLS {
+                self.paused = true;
+            }
+        } else {
+            self.congested_polls = 0;
+            self.healthy_polls = self.healthy_polls.saturating_add(1);
+            if self.degraded && self.healthy_polls >= VIDEO_RECOVER_POLLS {
+                self.degraded = false;
+                self.paused = false;
+            }
+        }
+        let bitrate_limit_bps = if self.degraded {
+            AUDIO_PRIORITY_VIDEO_FLOOR_BPS.min(self.max_video_bitrate_bps)
+        } else {
+            self.max_video_bitrate_bps
+        };
+        PriorityDecision {
+            bitrate_limit_bps,
+            pause_video: self.paused,
+            degraded: self.degraded,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1690,5 +2189,64 @@ mod tests {
             update_fps_estimate(&mut last, &mut average, &micro_at(83_334)),
             Some(24)
         );
+    }
+
+    #[test]
+    fn audio_priority_protects_audio_by_degrading_then_pausing_video() {
+        let mut policy = AudioPriorityPolicy::new(DEFAULT_VIDEO_BITRATE_BPS);
+
+        let first = policy.update(true, true);
+        assert!(first.degraded);
+        assert!(!first.pause_video);
+        assert_eq!(first.bitrate_limit_bps, AUDIO_PRIORITY_VIDEO_FLOOR_BPS);
+
+        let second = policy.update(true, true);
+        assert!(second.degraded);
+        assert!(second.pause_video);
+        assert_eq!(second.bitrate_limit_bps, AUDIO_PRIORITY_VIDEO_FLOOR_BPS);
+    }
+
+    #[test]
+    fn audio_priority_does_not_degrade_video_without_audio() {
+        let mut policy = AudioPriorityPolicy::new(DEFAULT_VIDEO_BITRATE_BPS);
+        for _ in 0..5 {
+            let decision = policy.update(false, true);
+            assert!(!decision.degraded);
+            assert!(!decision.pause_video);
+            assert_eq!(decision.bitrate_limit_bps, DEFAULT_VIDEO_BITRATE_BPS);
+        }
+    }
+
+    #[test]
+    fn audio_priority_restores_video_after_consecutive_healthy_polls() {
+        let mut policy = AudioPriorityPolicy::new(DEFAULT_VIDEO_BITRATE_BPS);
+        policy.update(true, true);
+        policy.update(true, true);
+        assert!(policy.update(true, false).pause_video);
+        assert!(policy.update(true, false).degraded);
+        let restored = policy.update(true, false);
+        assert!(!restored.degraded);
+        assert!(!restored.pause_video);
+        assert_eq!(restored.bitrate_limit_bps, DEFAULT_VIDEO_BITRATE_BPS);
+    }
+
+    #[test]
+    fn congestion_detection_uses_loss_rtt_and_available_bitrate() {
+        let mut stats = PeerStats::default();
+        assert!(!peer_is_congested(&stats));
+        stats.remote_fraction_lost = CONGESTION_LOSS_THRESHOLD + 0.01;
+        assert!(peer_is_congested(&stats));
+        stats.remote_fraction_lost = 0.0;
+        stats.remote_round_trip_time = CONGESTION_RTT_THRESHOLD_SECS + 0.1;
+        assert!(peer_is_congested(&stats));
+        stats.remote_round_trip_time = 0.0;
+        stats.selected_pair = Some(gollum_media::webrtc::CandidatePairStats {
+            available_outgoing_bitrate: CONGESTION_MIN_AVAILABLE_BITRATE_BPS - 1.0,
+            ..Default::default()
+        });
+        assert!(peer_is_congested(&stats));
+        stats.selected_pair.as_mut().expect("pair").available_outgoing_bitrate =
+            CONGESTION_MIN_AVAILABLE_BITRATE_BPS + 1.0;
+        assert!(!peer_is_congested(&stats));
     }
 }

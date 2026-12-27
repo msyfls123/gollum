@@ -46,5 +46,9 @@ debug-assertions = false
 opt-level = 3
 debug-assertions = false
 
+[profile.dev.package.opus-rs]
+opt-level = 3
+debug-assertions = false
+
 [profile.dev.package.gollum-media]
 opt-level = 2

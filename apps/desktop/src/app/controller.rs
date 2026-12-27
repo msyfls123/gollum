@@ -9,6 +9,7 @@ use crate::accounts::{
     Account, AccountStore, LegacyMigration, default_base_url, find_account,
     find_account_by_email as find_account_in_list, normalize_email, sort_accounts,
 };
+use crate::audio::AudioService;
 use crate::auth::{AuthError, SessionCookie, SessionCookieStore, default_app_data_dir};
 use crate::call::CallService;
 use crate::location::{LocationService, location_cache_path};
@@ -31,6 +32,7 @@ pub struct AppController {
     pending_accounts: HashSet<String>,
     location_service: Entity<LocationService>,
     media_service: Entity<MediaService>,
+    audio_service: Entity<AudioService>,
     call_service: Entity<CallService>,
 }
 
@@ -72,6 +74,10 @@ impl AppController {
         self.media_service.clone()
     }
 
+    pub fn audio_service(&self) -> Entity<AudioService> {
+        self.audio_service.clone()
+    }
+
     pub fn call_service(&self) -> Entity<CallService> {
         self.call_service.clone()
     }
@@ -94,6 +100,7 @@ pub fn init(cx: &mut App) {
     };
     let location_service = cx.new(|cx| LocationService::new(location_cache, cx));
     let media_service = cx.new(|_| MediaService::new());
+    let audio_service = cx.new(|_| AudioService::new());
     let call_service = cx.new(|_| CallService::new());
 
     cx.set_global(AppController {
@@ -106,6 +113,7 @@ pub fn init(cx: &mut App) {
         pending_accounts: HashSet::new(),
         location_service,
         media_service,
+        audio_service,
         call_service,
     });
 
@@ -169,6 +177,12 @@ pub fn location_service(cx: &App) -> Option<Entity<LocationService>> {
 pub fn media_service(cx: &App) -> Option<Entity<MediaService>> {
     cx.try_global::<AppController>()
         .map(AppController::media_service)
+}
+
+/// Returns the application-wide shared `AudioService` entity.
+pub fn audio_service(cx: &App) -> Option<Entity<AudioService>> {
+    cx.try_global::<AppController>()
+        .map(AppController::audio_service)
 }
 
 /// Returns the application-wide `CallService` entity.

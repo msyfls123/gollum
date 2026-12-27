@@ -1,8 +1,20 @@
 //! Media data types shared by capture, pipeline, encoding and rendering.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use thiserror::Error;
+
+/// Sample rate used for captured, encoded and decoded call audio.
+pub const AUDIO_SAMPLE_RATE: u32 = 48_000;
+/// Channel count used for call audio (interleaved stereo).
+pub const AUDIO_CHANNELS: u16 = 2;
+/// Frame duration used for Opus packets (20 ms).
+pub const AUDIO_FRAME_DURATION: Duration = Duration::from_millis(20);
+/// Samples per channel in one 20 ms frame at 48 kHz.
+pub const AUDIO_FRAME_SAMPLES_PER_CHANNEL: usize = 960;
+/// Interleaved samples in one 20 ms stereo frame at 48 kHz.
+pub const AUDIO_FRAME_SAMPLES: usize = AUDIO_FRAME_SAMPLES_PER_CHANNEL * AUDIO_CHANNELS as usize;
 
 /// Pixel layout of a [`VideoFrame`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +144,82 @@ pub struct EncodedVideoFrame {
     pub codec: VideoCodec,
     pub timestamp: MediaTimestamp,
     pub keyframe: bool,
+}
+
+/// Owned, immutable audio frame with interleaved f32 samples.
+#[derive(Debug, Clone)]
+pub struct AudioFrame {
+    pub data: Arc<[f32]>,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+impl AudioFrame {
+    /// Builds a 20 ms stereo frame at 48 kHz from interleaved samples.
+    pub fn stereo_48k(data: Vec<f32>) -> Self {
+        Self {
+            data: Arc::from(data),
+            sample_rate: AUDIO_SAMPLE_RATE,
+            channels: AUDIO_CHANNELS,
+        }
+    }
+
+    /// A 20 ms silent stereo frame at 48 kHz.
+    pub fn silence() -> Self {
+        Self::stereo_48k(vec![0.0; AUDIO_FRAME_SAMPLES])
+    }
+
+    pub fn samples_per_channel(&self) -> usize {
+        if self.channels == 0 {
+            0
+        } else {
+            self.data.len() / usize::from(self.channels)
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), MediaError> {
+        if self.sample_rate != AUDIO_SAMPLE_RATE {
+            return Err(MediaError::InvalidFormat(
+                "audio frames must be 48 kHz",
+            ));
+        }
+        if self.channels == 0 || self.channels > 2 {
+            return Err(MediaError::InvalidFormat(
+                "audio frames must have one or two channels",
+            ));
+        }
+        if self.data.is_empty()
+            || self.data.len() % usize::from(self.channels) != 0
+        {
+            return Err(MediaError::InvalidFormat(
+                "audio frame buffer must match its channel count",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Root-mean-square level normalized to 0.0..=1.0.
+    pub fn rms(&self) -> f32 {
+        if self.data.is_empty() {
+            return 0.0;
+        }
+        let energy: f32 = self
+            .data
+            .iter()
+            .map(|sample| {
+                let sample = sample.clamp(-1.0, 1.0);
+                sample * sample
+            })
+            .sum();
+        (energy / self.data.len() as f32).sqrt().clamp(0.0, 1.0)
+    }
+}
+
+/// One encoded Opus packet ready to be written to a WebRTC track.
+#[derive(Debug, Clone)]
+pub struct EncodedAudioFrame {
+    pub data: Arc<[u8]>,
+    pub duration: Duration,
 }
 
 /// Negotiated camera format.

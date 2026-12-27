@@ -1,6 +1,6 @@
 # 媒体与视频通话设计（Media / CallRoom）
 
-> 状态：M0 与 M1 已实现。M0 包含 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom HTTP/WS + `RoomSession` 信令（含假 HTTP/WS 集成测试）；M1 包含 `gollum-media` 的帧类型、preview 管线、Nokhwa 摄像头采集与桌面端 `CallView` 本地预览。M2 及之后的里程碑仍为规划中；后续实现时按本方案逐步落地，并同步更新 `docs/crate-architecture.md` 与 `AGENTS.md`。
+> 状态：M0–M4 已实现。M0 包含 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom HTTP/WS + `RoomSession` 信令（含假 HTTP/WS 集成测试）；M1 包含 `gollum-media` 的帧类型、preview 管线、Nokhwa 摄像头采集与桌面端 `CallView` 本地预览；M2 实现 VP8 单向视频（Rust → Browser）；M3 实现远端 VP8 接收/解码与渲染；M4 实现 Opus 音频双向传输、麦克风采集/静音、远端混音播放与音频优先带宽策略。M5 及之后的里程碑仍为规划中；后续实现时按本方案逐步落地，并同步更新 `docs/crate-architecture.md` 与 `AGENTS.md`。
 
 ## 1. 目标与范围
 
@@ -45,7 +45,7 @@
 | ADR-005 | 先跑通单向视频 | 首个垂直切片是 `Nokhwa -> VideoFrame -> VP8 -> TrackLocalStaticSample -> WebRTC -> Browser` |
 | ADR-006 | 房间会话由 actor 串行化 | `RoomSession` 独占 WebSocket 和 PeerConnection 集合；GPUI 通过命令/事件通道交互，不直接持有底层对象 |
 | ADR-007 | 第一版单个活动通话 | 进程级 `CallService`/`MediaService` 管理设备租约；多窗口/多账号同时通话留到后续，避免摄像头抢占和复杂资源竞争 |
-| ADR-008 | 首版媒体引擎与 codec 确定 | 使用 `webrtc` crate（webrtc-rs）0.21.5 + VP8（M2 实际采用纯 Rust `vp8-encoder`，无 libvpx 原生依赖）+ Opus（规划 M4，绑定待定）；H.264/VP9/AV1 与 Google libwebrtc FFI 暂不进入第一版 |
+| ADR-008 | 首版媒体引擎与 codec 确定 | 使用 `webrtc` crate（webrtc-rs）0.21.5 + VP8（M2/M3 实际采用纯 Rust `vp8-encoder` / `vp8-decoder`，无 libvpx 原生依赖）+ Opus（M4 实际采用纯 Rust `opus-rs 0.1.42`，无 libopus/CMake/pkg-config 依赖）；H.264/VP9/AV1 与 Google libwebrtc FFI 暂不进入第一版 |
 
 ## 3. 与 Web CallRoom 对齐的契约基线
 
@@ -223,6 +223,8 @@ M2 实际布局：`crates/gollum-media/src/codec/vp8.rs`（纯 Rust `vp8-encoder
 
 M3 实际布局：`crates/gollum-media/src/codec/vp8_decode.rs`（纯 Rust `vp8-decoder` 适配，`vp8` feature）、`crates/gollum-media/src/webrtc/vp8_rtp.rs`（RTP → VP8 access unit 组帧）、`WebRtcPeer::subscribe_remote_video()` latest-frame `watch`、`CallMediaSession::subscribe_remote_videos()`（按 user id 映射）、`CallService::remote_previews()`（BGRA `RenderImage` 缓存）与 `CallView` 远端视频 tile 网格（无帧时显示头像及 `Camera off` / `Waiting for video...`）。
 
+M4 实际布局：`crates/gollum-media/src/codec/opus.rs`（纯 Rust `opus-rs 0.1.42` 编解码，`opus` feature，`OpusAudioEncoder` / `OpusAudioDecoder`）、`crates/gollum-media/src/audio/`（`converter.rs` 设备格式与 20ms 48kHz stereo 帧互转、`mixer.rs` 每 Peer 解码/重排/PLC/混音的 `RemoteAudioMixer`、`input.rs` cpal 麦克风采集 `audio` feature、`output.rs` cpal 播放队列 `audio` feature）、`crates/gollum-media/src/core/mod.rs` 音频类型与常量（`AudioFrame`、`EncodedAudioFrame`）、`WebRtcPeer` 的本地 Opus track 与远端音频包接收、`CallMediaSession` 的 `gollum-opus-encoder` 专用线程、音频优先策略、`AudioFrameSink`、`take_remote_audio()`、`apps/desktop/src/business/audio.rs`（`AudioService`）、`CallService` 的麦克风帧转发/远端播放任务与 `CallView` 麦克风控制、音量显示与音频降级提示。
+
 ### 4.2 依赖方向
 
 ```text
@@ -234,7 +236,7 @@ apps/desktop (GPUI)
   │     └── session/cookie 注入（复用 gollum-auth 的 SessionCookie 类型）
   └── gollum-auth / gollum-storage / gollum-location
 
-gollum-media -> (无 GPUI、无 WebRTC 上层业务、无 iroh；可选 `native-camera` / `vp8` / `webrtc` feature)
+gollum-media -> (无 GPUI、无 WebRTC 上层业务、无 iroh；可选 `native-camera` / `vp8` / `opus` / `audio` / `webrtc` feature)
 gollum-call  -> gollum-auth, gollum-room-protocol, gollum-media(webrtc)；不依赖 GPUI、不直接操作设备
 ```
 
@@ -373,13 +375,14 @@ Preview 与 Encoder 不共用同一个队列：
 - **已确认**：第一版视频编码使用 **VP8**，音频编码使用 **Opus**。两者浏览器普遍支持、免专利费、互通与许可风险低，适合作为 CallRoom 的首版 codec。
 - **M3 实际实现**：VP8 解码采用纯 Rust `vp8-decoder 0.1.3`（`gollum-media` 的 `vp8` feature，`Vp8Decoder`），输出 BGRA32 `VideoFrame`；同样不引入 `libvpx`/pkg-config。
 - **M2 实际实现**：VP8 编码采用纯 Rust `vp8-encoder 0.1.3`（`gollum-media` 的 `vp8` feature，`Vp8Encoder`）。输入 BGRA32 转为 limited-range BT.601 I420 后实时编码；首帧强制关键帧、关键帧间隔 `fps * 2`（约 2 秒，便于首帧丢失或重协商后快速恢复）、支持 `request_keyframe()` 与 `set_bitrate()`；码率控制上限设为目标的 3 倍，避免大关键帧/瞬时码率波动触发整帧丢弃导致画面冻结。`gollum-call` 编码线程从连续帧的微秒时间戳估算实际采集帧率（`frame_fps` 兼容基于帧的时间基），并在帧率明显变化时通过 `set_fps()` 更新编码器，避免把相机微秒时间戳误判为 60fps。不引入 `libvpx`/`env-libvpx-sys` 或 pkg-config，显著降低 macOS/Windows 构建与 CI 依赖复杂度。
-- 媒体引擎与 codec 的组合固定为：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8；MediaEngine 同时注册 Opus（payload 111，48kHz/2ch）以便浏览器 offer 的音频 m-line 可协商为 receive-only，但 M2 不采集、解码或播放音频。
+- 媒体引擎与 codec 的组合固定为：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8 + Opus；MediaEngine 注册 VP8 与 Opus（payload 111，48kHz/2ch）。M2 仅协商 receive-only Opus，M4 起支持本地 Opus 轨道与远端 Opus 接收。
+- **M4 实际实现**：`gollum-media` 的 `opus` feature 使用纯 Rust `opus-rs 0.1.42`（不引入 `libopus`/CMake/pkg-config，与 VP8 纯 Rust 选择保持一致）：`OpusAudioEncoder`（48kHz stereo、20ms 帧即 960 samples/channel、`Application::Voip`、默认 32kbps CBR、开启 in-band FEC 与 10% packet loss、complexity 5、Voice signal、关闭 DTX）与 `OpusAudioDecoder`（含丢包隐藏 `decode_plc()`）。固定帧常量 `AUDIO_SAMPLE_RATE = 48_000`、`AUDIO_CHANNELS = 2`、`AUDIO_FRAME_DURATION = 20ms`、`AUDIO_FRAME_SAMPLES_PER_CHANNEL = 960`。
 - 编解码适配层规划为独立模块，不把 codec 对象放进 UI 或 `VideoFrame`：
   - 视频编码输入 `VideoFrame`，输出 `EncodedVideoFrame`（包含 keyframe 标记）；
   - 视频解码输入远端编码帧/RTP sample，输出 `VideoFrame`；
   - 音频编码/解码 Opus 48kHz、20ms 帧；
   - 支持关键帧请求（RK/PLI/FIR）和码率/分辨率动态调整。
-- M2 的 VP8 绑定已确认（`vp8-encoder 0.1.3`，MIT OR Apache-2.0 加 RFC 6386 BSD-3-Clause NOTICE）；Opus 绑定（`libopus`/`audiopus` 或纯 Rust 实现）留到 Phase M4 做 spike 并确认 macOS、Windows 构建，M4 前不锁定。
+- M2 的 VP8 绑定已确认（`vp8-encoder 0.1.3`，MIT OR Apache-2.0 加 RFC 6386 BSD-3-Clause NOTICE）；M4 的 Opus 绑定已确认（`opus-rs 0.1.42`，BSD-3-Clause），均无原生库依赖，macOS/Windows 构建一致。
 - 后续优化候选：H.264 硬件编码（macOS VideoToolbox / Windows Media Foundation）、VP9/AV1，以及在有明确需求时评估 `libvpx` 绑定替换纯 Rust 实现；第一版不做。
 - **已评估但不采用（首版）**：Google libwebrtc + Rust FFI。其媒体能力最完整（codec、AEC、拥塞控制、simulcast 等），但 libwebrtc 需要 Chromium/GN 规模构建或依赖第三方预编译库，C++ ABI/回调生命周期/打包分发/许可审计成本高；因此保留在媒体适配器边界后作为未来备选，不进入 M0–M6 主路径。GStreamer `webrtcbin` 和 `str0m` 同样不作为第一版。
 
@@ -387,7 +390,8 @@ Preview 与 Encoder 不共用同一个队列：
 
 - 媒体引擎已确定为 `webrtc` crate（webrtc-rs），目标版本参考 `webrtc 0.21.5`（starter 生成时的 docs.rs 版本）；该系列 API 与旧版 Pion 风格/webrtc-rs 0.11 示例不同，禁止直接复制旧 `APIBuilder`/`MediaEngine` 示例。集成前在锁文件和目标平台上重新验证。
 - **M2 实现状态（已完成）**：`crates/gollum-media/src/webrtc/` 提供 `WebRtcPeer`（`connect` / `add_video_track` / `add_recvonly_transceiver` / `create_offer` / `create_answer` / `set_remote_offer` / `set_remote_answer` / `rollback_local_offer` / `add_ice_candidate` / `restart_ice` / `write_video_frame` / `stats` / `close`）、`WebRtcConfig { ice_servers, relay_only, local_udp_addrs }`、`WebRtcEvent`、`PeerStats` / `CandidatePairStats` / `OutboundVideoStats` 与 `candidate_pair_is_relay`。`webrtc` feature 同时启用 `vp8`；`TrackLocalStaticSample` 只负责 RTP packetization，写入 sample 的 duration 使用 `1/fps`。`webrtc 0.21.5` 的 stats 累加器不会从 track writer 更新 `frames_encoded`/`frames_sent`，`WebRtcPeer::stats` 以本地成功写入帧数补齐。`WebRtcConfig::loopback` 使用 `127.0.0.1:0` 供自动化测试。
-- **M3 实现状态（已完成）**：`WebRtcPeer` 的 `on_track` 对远端视频轨道调用 `spawn_video_track`：RTP 包经 `Vp8RtpAssembler`（`vp8_rtp.rs`，每包新建 `Vp8Packet` 避免跨包状态污染）组装为 VP8 access unit，经 `std::sync::mpsc` 交给专用线程 `gollum-vp8-decode` 用 `Vp8Decoder` 解码，最新帧通过 `watch::Sender::send_replace` 发布（`subscribe_remote_video()`）；首包、序列号缺口和解码失败时以 500ms 节流发送 RTCP PLI 请求关键帧。远端音频轨道仅 drain RTP 包计数，不解码。`CallMediaSession` 订阅各 Peer 的 `remote_video` watch 并汇总为 `watch::Receiver<BTreeMap<user_id, Arc<VideoFrame>>>`（`subscribe_remote_videos()`），在 `participant-left`、`room-state` 离线清理、`media-state(camera=false)`、Peer `ConnectionState(Failed|Closed)`、房间 `Reconnecting`/离开/关闭、Peer 移除时清理对应或全部远端帧，并丢弃已移除 Peer 的残留解码事件。`CallView` 对远端成员以 4:3 tile 展示画面；加入成功后保留 Room ID 输入框内容（仅清空密码）便于 leave/rejoin 测试。
+- **M3 实现状态（已完成）**：`WebRtcPeer` 的 `on_track` 对远端视频轨道调用 `spawn_video_track`：RTP 包经 `Vp8RtpAssembler`（`vp8_rtp.rs`，每包新建 `Vp8Packet` 避免跨包状态污染）组装为 VP8 access unit，经 `std::sync::mpsc` 交给专用线程 `gollum-vp8-decode` 用 `Vp8Decoder` 解码，最新帧通过 `watch::Sender::send_replace` 发布（`subscribe_remote_video()`）；首包、序列号缺口和解码失败时以 500ms 节流发送 RTCP PLI 请求关键帧。`CallMediaSession` 订阅各 Peer 的 `remote_video` watch 并汇总为 `watch::Receiver<BTreeMap<user_id, Arc<VideoFrame>>>`（`subscribe_remote_videos()`），在 `participant-left`、`room-state` 离线清理、`media-state(camera=false)`、Peer `ConnectionState(Failed|Closed)`、房间 `Reconnecting`/离开/关闭、Peer 移除时清理对应或全部远端帧，并丢弃已移除 Peer 的残留解码事件。`CallView` 对远端成员以 4:3 tile 展示画面；加入成功后保留 Room ID 输入框内容（仅清空密码）便于 leave/rejoin 测试。
+- **M4 实现状态（已完成）**：`WebRtcPeer` 新增 `add_audio_track()`（本地 Opus `TrackLocalStaticSample`）、`has_audio_track()`、`write_audio_frame(&EncodedAudioFrame)`，`on_track` 的远端音频分支不再只 drain，而是把每个 RTP 包转为 `RemoteAudioPacket { sequence_number, timestamp, payload }` 发往 `CallMediaSession`；`PeerStats` 新增 `outbound_audio`（`OutboundAudioStats`）以及来自 `RemoteInboundRtp` 的 `remote_fraction_lost`、`remote_round_trip_time`。同一 `WebRtcPeer` 的视频与音频局部轨道共用同一个 SDP `a=msid` stream id（track id 仍各自唯一），使浏览器把两条轨道归入同一个远端 `MediaStream`，避免 Web 端 `ontrack` 用后到的视频流覆盖音频流而导致收不到声音与音量电平。
 - 发送端必须把**已编码** VP8/H.264/VP9/AV1 access unit 交给 WebRTC track：
   - 使用 `TrackLocalStaticSample` 路径：创建 `MediaStreamTrack`（协商 codec/SSRC/encoding 参数）→ 构造 `TrackLocalStaticSample` → 添加到 PeerConnection → 协商后获取 payload type → 写入已编码 sample 与 duration；
   - `TrackLocalStaticSample` 负责 RTP packetization，**不负责原始像素编码**；
@@ -452,20 +456,23 @@ CameraSource -> VideoFrame
 - 使用 `PaintSurface` 需要采集层能提供/写入 NV12 `CVPixelBuffer`（最好使用池化 buffer；当前链路为 MJPEG/相机帧 → BGRA，直接 BGRA→NV12 仍有 CPU 转换），并需要 macOS 平台依赖；Windows 在 GPUI 0.3.0 没有对应 API，需要保留 `img` 回退或后续另接原生表面。
 - 因此当前阶段不切换预览渲染方案；后续优先做低风险优化（如 Calls 视图不可见时暂停预览转换、预览按展示尺寸缩放），并把 `PaintSurface`/跨平台视频表面抽象放到 M3 远端视频渲染阶段统一设计。
 
-### 5.9 音频（规划）
+### 5.9 音频（M4 已实现）
 
-- 独立于视频管线：采集、时钟、编码、抖动缓冲、解码和播放独立建模，不与视频 `VideoFrame` 队列混用。
-- 计划使用平台音频采集/播放库（如 `cpal`）或系统接口；具体依赖在音频里程碑验证。
-- 编码 Opus 48kHz、20ms 帧；音频码率按 Opus 默认或后续显式设置，Web 端当前未显式限制音频码率。
-- 需要考虑：
-  - 麦克风采集与扬声器播放的时钟同步；
-  - jitter buffer 与丢包隐藏；
-  - 回声消除、降噪、自动增益控制（参考 Web 端 `echoCancellation` / `noiseSuppression` / `autoGainControl`）；
-  - mute（track.enabled 切换）与物理 stop capture 的区别；
-  - 本地预览静音，远端音频播放；
-  - macOS/Windows 权限与默认设备选择；
-  - 无麦克风/无摄像头时仍可加入并只接收媒体。
-- 第一版视频垂直切片可以先不包含音频；与 Web CallRoom 完整对齐前必须补齐双语音频，并验证与浏览器 Opus 互通。
+- 独立于视频管线：采集、时钟、编码、抖动缓冲、解码和播放独立建模，不与视频 `VideoFrame` 队列混用。`gollum-media::audio` 使用自己的 20ms 帧、连续时钟混音（而非 latest-frame），并拥有独立的 `AudioFrameSink`（std 无界通道）供 `CallMediaSession` 编码线程消费，绝不因视频反压丢失音频帧。
+- 采集/播放使用 `cpal 0.18`（`audio` feature）：麦克风采集在专用 OS 线程 `gollum-audio-capture` 上创建输入流，经 `AudioFormatConverter`（任意通道数/采样率 → 20ms 48kHz stereo）写入 Tokio `mpsc`；播放 `AudioPlayback` 在专用 OS 线程 `gollum-audio-playback` 上运行有界队列（最多 2 秒），欠载时输出静音，无输出设备时返回英文错误。
+- 编码 Opus 48kHz stereo 20ms 帧、默认 32kbps CBR + in-band FEC（见 5.5）；`CallMediaConfig::local_audio` 与 `audio_bitrate_bps` 可配置。
+- 远端音频：每 Peer 一个 `RemoteAudioMixer` 独立解码，带包重排与 40ms jitter buffer；缺包时调用 Opus PLC，最多连续 4 个隐藏帧后重置到下一个可用包；Peer 停止发送后最多输出 5 个 trailing concealment frame；每 20ms `tick(now)` 混音输出 48kHz stereo `AudioFrame`，经 `CallMediaSession::take_remote_audio()`（只能消费一次）送到桌面端 `AudioService` 播放并更新远端电平。
+- 静音与停止采集区分：`set_microphone_muted(true)` 保持采集与已协商 track，只把编码输入替换为静音帧；`set_local_audio(false)` 才真正移除/停用本地轨道并发送 `media-state(microphone=false)`。桌面端 `CallService::join` 若加入前麦克风已运行则带音频加入，`set_local_audio` 用于加入后动态开关并重协商。
+- 音频优先策略（见 §6.4 及 Phase M4）：
+  - `CallMediaSession` 的 actor `select!` 为 `biased`，编码后的音频帧优先于命令、房间事件与视频帧处理；
+  - `apply_audio_priority_policy` 在每次 `poll_stats`（默认 5s）后判断拥塞：`remote_fraction_lost > 10%`、`remote_round_trip_time > 500ms`，或 selected candidate pair `available_outgoing_bitrate > 0 && < 500kbps`；
+  - 仅在本地音频活跃时降级视频：第 1 次连续拥塞把视频码率限制到 `150kbps` 并置 `CallSnapshot.video_degraded = true`，连续第 2 次拥塞暂停视频编码（`video_paused`），连续 3 次健康后恢复原码率并请求关键帧；没有本地音频时不做视频降级；
+  - 码率变化时 `gollum-vp8-encoder` 调用 `set_bitrate` 并请求关键帧，暂停期间跳过编码，恢复时请求关键帧。
+- 当前限制（明确未做）：
+  - **没有 AEC/NS/AGC**（回声消除、降噪、自动增益控制）；`cpal` 采集的是原始设备数据，扬声器外放时可能产生回声。Web 端 `echoCancellation`/`noiseSuppression`/`autoGainControl` 的等价能力留待后续优化或引入平台音频处理；
+  - 没有音频设备枚举、设备切换或采样率协商 UI，固定使用系统默认输入/输出设备；
+  - 尚无本地静音预览（in-call 只显示音量电平），无麦克风/无摄像头仍可加入并只接收媒体；
+  - macOS/Windows 麦克风系统权限文案已通过 `NSMicrophoneUsageDescription` 配置，实际权限拒绝提示依赖 `cpal` 错误映射为英文提示并可重试。
 
 ## 6. CallRoom 会话与信令
 
@@ -618,6 +625,7 @@ stateDiagram-v2
 - 音频播放使用独立音频输出线程/回调，不能进入 GPUI 渲染循环。
 - M2 实现：`CallService` 使用 `OnceLock` 持有的进程级多线程 Tokio runtime（线程名 `gollum-call`、`enable_all()`），在 `enter()` guard 中调用 `CallMediaSession::spawn`；GPUI 侧仅用 `cx.spawn` 订阅 `watch::Receiver<CallSnapshot>` 与 `CallEvent` 事件通道并更新 `CallService` Entity。采集帧经 `MediaService::subscribe_frames()` 的 `tokio::sync::broadcast`（容量 4，lag 时跳过旧帧）进入 `CallMediaSession` 的 `VideoFrameSink`（std `sync_channel` 容量 1，满时丢帧并计数），由专用 OS 线程 `gollum-vp8-encoder` 编码后送入有界 Tokio channel；每个 `WebRtcPeer` 的事件经带 `user_id` 的 per-peer channel 汇聚到 `CallMediaSession` actor，避免事件串扰。
 - M3 实现（远端视频）：每个远端视频轨道在 `gollum-media` 中由 Tokio 任务完成 RTP depacketize/组帧，经 std channel 交给专用 OS 线程 `gollum-vp8-decode` 解码；解码结果写入 `watch`，`CallMediaSession` 的转发任务把每 Peer 最新帧合并进 `BTreeMap` watch 并发布 `PeerRemoteVideoEvent`；`CallService` 在 `cx.background_spawn` 中把变更帧转换为 `RenderImage` 并回到 UI 线程更新 `remote_previews`，通过 `generation` 防止离开/重加入后的旧任务写回旧状态。
+- M4 实现（音频）：`AudioService` Entity 持有唯一的 `AudioCaptureSession`（`cpal`，专用 OS 线程 `gollum-audio-capture`）、`tokio::sync::broadcast` 麦克风帧流（容量 64）与 `AudioPlayback`（专用 OS 线程 `gollum-audio-playback`）；`CallService::join` 订阅麦克风帧并逐一送入 `CallMediaSession::audio_sink()`（无界 std channel，不受视频反压影响），同时启动 `remote_audio_task` 从 `take_remote_audio()` 拉取 20ms 混音帧交给 `AudioService::push_remote_audio`；Opus 编码运行在专用 OS 线程 `gollum-opus-encoder`，远端 Opus 解码/混音由 `CallMediaSession` 的 `remote_audio_mixer_loop` Tokio 任务驱动。麦克风/播放设备释放使用独立线程 `gollum-audio-stop` / `gollum-playback-stop`，不在 GPUI 线程 join 阻塞。音频设备启动（`AudioCaptureSession::spawn` / `AudioPlayback::start`）在 GPUI 后台执行器上运行，失败通过 `AudioService` 错误字段回到 UI，不能阻塞 GPUI 主线程；远端音频消费在 UI 落后时丢弃积压旧帧（保留最新帧），避免播放延迟永久累积。
 
 ### 7.3 页面与路由规划
 
@@ -631,6 +639,7 @@ stateDiagram-v2
 - 页面使用 `gpui-kit` 现有组件（`Button`、`Input`、`RadioGroup`/Select、`PopupMenu`、`Avatar`、`Label`、`Accordion` 等）；所有文案英文；不引入自定义样式绕过主题 token。
 - M2 实际 `CallView`：保留本地相机预览与设备控制，新增房间 ID / masked 密码 `Input`、`Relay only` `Switch`、`Join room` / `Leave call` `Button`、连接状态/relay 状态/成员列表与每 Peer 调试统计面板（连接/ICE/signaling 状态、selected candidate pair、RTT、bytes、frames/fps、remote packets）。仅当相机处于采集状态时带本地视频加入，否则以 video receive-only 加入；加入/离开时使用当前窗口账号 cookie。Lobby 房间列表、创建房间、聊天、管理员与质量策略 UI 仍在后续里程碑。
 - M3 实际 `CallView`：在本地预览下方增加远端成员视频 tile 列表（4:3、固定宽度）；有解码帧时用 `img` 绘制，无画面时按 `media-state`/等待状态显示 `default_avatar` 与英文提示 `Camera off` / `Waiting for video...`。加入房间成功后不再清空 Room ID 输入框（密码仍清空），便于 leave/rejoin 测试。
+- M4 实际 `CallView`：新增 `Microphone` 控制区（`Start microphone` / `Stop microphone` / `Retry microphone` / `Starting...`、`Mute microphone` `Switch`、`Microphone level: XX%` 与 `Remote audio: XX%` 电平显示，麦克风/播放错误以英文提示）；`CallView` 观察共享 `AudioService` 并把采集状态与静音状态同步到 `CallService::set_local_audio` / `set_microphone_muted`；`CallSnapshot.video_degraded` 为真时显示英文提示 “Video quality is reduced to keep audio reliable under limited bandwidth.”；切换路由或释放视图时 `AudioService::release` 停止麦克风与播放。
 
 ### 7.4 UI 状态与交互
 
@@ -653,7 +662,7 @@ RoomViewState {
 }
 ```
 
-M2 实际在 GPUI 侧暴露 `CallSnapshot { room: RoomSnapshot, peers: BTreeMap<UserId, PeerCallSnapshot>, relay, notice }`，由 `CallService` Entity 桥接；`CallEvent` 额外包含 `Room(RoomEvent)`、`PeerConnectionState`、`PeerIceConnectionState`、`RelayState`、`Notice` 与 `MediaError`。
+M2 实际在 GPUI 侧暴露 `CallSnapshot { room: RoomSnapshot, peers: BTreeMap<UserId, PeerCallSnapshot>, relay, notice }`，由 `CallService` Entity 桥接；`CallEvent` 额外包含 `Room(RoomEvent)`、`PeerConnectionState`、`PeerIceConnectionState`、`RelayState`、`Notice` 与 `MediaError`。M4 在 `CallSnapshot` 增加 `video_degraded: bool`，在 `PeerCallSnapshot` 增加 `local_audio`，Debug 统计面板增加 `Outbound audio: ... bytes · ... packets` 与 `Remote receiver: loss ...% · RTT ... ms`。
 
 界面要点：
 
@@ -745,12 +754,17 @@ M2 实际在 GPUI 侧暴露 `CallSnapshot { room: RoomSnapshot, peers: BTreeMap<
 
 ### Phase M4 — 音频（对应 starter M5）
 
-- 独立音频采集/播放抽象；接入 Opus 编码/解码（libopus，48kHz、20ms 帧）；
-- 本地静音预览、远端音频播放、音量监测；
-- 评估/启用平台 AEC/NS/AGC，jitter buffer 与丢包隐藏；
-- 区分 mute 与 stop capture，处理无麦克风设备。
+> 实现状态：已完成（代码与自动化测试；AEC/NS/AGC 未接入）。`gollum-media` 新增纯 Rust Opus 编解码（`codec::OpusAudioEncoder` / `OpusAudioDecoder`，`opus` feature，`opus-rs 0.1.42`）、`audio` 模块（`cpal 0.18` 采集/播放、格式重采样、每 Peer jitter buffer + PLC 的 `RemoteAudioMixer`）、`WebRtcPeer` 本地 Opus track 与远端音频包转发；`gollum-call` 新增 Opus 编码专用线程、音频优先带宽策略（拥塞时先降视频码率再暂停视频）、静音帧发送与 `media-state`、`AudioFrameSink`、`take_remote_audio()`；桌面端新增 `AudioService` 与 `CallView` 麦克风控制/电平显示/音频降级提示。自动化测试：`gollum-media` opus 单元测试（编解码、丢包隐藏、拒绝非 stereo 帧）、mixer 测试（jitter 后混合、缺包隐藏、移除 Peer 释放解码器）、loopback Opus 交换；`gollum-call` 单元测试（音频优先降级/暂停/恢复策略、拥塞判定、无音频时不降级）与 `m2_flow.rs`（Rust 音频送达浏览器、浏览器音频解码到远端音频流）。真实麦克风/扬声器与浏览器双向语音及回声表现需按 10.2 手动验收。
+
+- 独立音频采集/播放抽象；接入 Opus 编码/解码（M4 实际采用纯 Rust `opus-rs`，48kHz、20ms 帧，替代原计划的 libopus）；
+- 本地静音预览、远端音频播放、音量监测（当前提供输入/远端电平显示，无独立本地静音预览）；
+- 平台 AEC/NS/AGC 暂未接入，留待后续优化；jitter buffer 与丢包隐藏已实现；
+- 区分 mute 与 stop capture，处理无麦克风设备；
+- 带宽不足时优先保障音频：音频使用独立无界队列与优先发送路径，视频在持续拥塞时先降码率（150kbps）再暂停，健康后恢复。
 
 验收：与浏览器双向语音稳定，无明显持续漂移；mute/摄像头关闭不误释放设备；设备切换/拒绝权限可恢复。
+
+验收进展：自动化测试已覆盖 Opus 互通（loopback WebRtcPeer 与假 HTTP/WS 流程）、混音/PLC、音频优先降级/暂停/恢复策略；真实麦克风/扬声器回声、设备切换与权限拒绝需手动验收。
 
 ### Phase M5 — 多成员、TURN 质量策略与重连（对应 Web R3）
 
@@ -792,8 +806,8 @@ Nokhwa -> VideoFrame -> VP8 encoder
 
 - **协议契约**：以 CallRoom v1 schema/fixtures 为输入，验证 `protocol` 模块的 serde 序列化/反序列化、`self` 关键字映射、可选字段、未知 type 容错、2000 字符/32KB 边界。
 - **状态机**：`RoomSession` 的 join/leave/reconnect/close code、房间关闭、管理员变化、`room-state` 清理；使用可控时间和假 WS 流。
-- **Peer 协商**：offer/answer 发起规则、polite/glare、candidate 排队与上限、ICE restart、Peer 清理；以 mock/SDP 事件驱动单元测试。M2 已覆盖：`gollum-media` `webrtc::peer::tests::loopback_peers_negotiate_and_send_vp8_rtp`（offerer 带 video+recvonly audio，answerer 在 `set_remote_offer` 后添加 track，VP8 RTP 送达）、`gollum-call` `media::tests`（polite 规则、glare 动作、candidate 上限 50、relay 聚合、ICE restart 触发、分辨率码率、sample duration）与 `tests/m2_flow.rs`（假 HTTP/WS 驱动 `CallMediaSession`：Rust 作为 offerer 响应 `participant-joined`、Rust 作为 answerer 响应浏览器 offer、VP8 帧经 loopback WebRTC 送达对端、TURN 失败回退默认 STUN 与请求顺序）。M3 新增：`gollum-media` `codec::vp8_decode` 单元测试、`webrtc::vp8_rtp` 组帧/缺包测试、loopback 解码断言；`gollum-call` `m2_flow.rs::browser_video_is_decoded_and_cleared_when_participant_leaves` 验证浏览器 VP8 帧解码为 64x64 BGRA 并在 `participant-left` 后清除。
-- **管线**：preview latest-frame 覆盖、encoder 有界队列非阻塞/丢帧、音频独立队列、采集 stop/join。
+- **Peer 协商**：offer/answer 发起规则、polite/glare、candidate 排队与上限、ICE restart、Peer 清理；以 mock/SDP 事件驱动单元测试。M2 已覆盖：`gollum-media` `webrtc::peer::tests::loopback_peers_negotiate_and_send_vp8_rtp`（offerer 带 video+recvonly audio，answerer 在 `set_remote_offer` 后添加 track，VP8 RTP 送达）、`gollum-call` `media::tests`（polite 规则、glare 动作、candidate 上限 50、relay 聚合、ICE restart 触发、分辨率码率、sample duration）与 `tests/m2_flow.rs`（假 HTTP/WS 驱动 `CallMediaSession`：Rust 作为 offerer 响应 `participant-joined`、Rust 作为 answerer 响应浏览器 offer、VP8 帧经 loopback WebRTC 送达对端、TURN 失败回退默认 STUN 与请求顺序）。M3 新增：`gollum-media` `codec::vp8_decode` 单元测试、`webrtc::vp8_rtp` 组帧/缺包测试、loopback 解码断言；`gollum-call` `m2_flow.rs::browser_video_is_decoded_and_cleared_when_participant_leaves` 验证浏览器 VP8 帧解码为 64x64 BGRA 并在 `participant-left` 后清除。M4 新增：`gollum-media` `codec::opus` 编解码/PLC/校验测试、`audio::mixer` jitter buffer 混音与缺包隐藏测试、`webrtc::peer::tests::loopback_peers_exchange_opus_audio`（loopback 两端互发 Opus RTP 并解码）；`gollum-call` `media::tests` 的音频优先策略测试（拥塞降级→暂停→恢复、无音频不降级、loss/RTT/可用码率判定）与 `m2_flow.rs`（`rust_audio_is_sent_to_browser_answerer`、`browser_audio_is_decoded_to_remote_audio_stream`）。
+- **管线**：preview latest-frame 覆盖、encoder 有界队列非阻塞/丢帧、音频独立队列（`AudioFrameSink` 无界通道与 `tokio::sync::broadcast` 麦克风帧流）、采集 stop/join。
 - **质量策略**：relay 阈值（2/3/4 人）、forced 480p、自适应降级/恢复计数、sender 码率设置。
 - **HTTP/WS 集成**：使用本地假 HTTP + WebSocket 服务器（仿照现有 auth/location 测试）验证 join 错误、Cookie/Origin/Authorization 注入、消息转发、关闭码、重连退避；测试绝不访问真实 `dashboard.ebichu.cc`。
 - **Media 抽象**：Nokhwa/编码器/WebRTC 可用 mock 或 feature-gated smoke test；真实互通测试标记为手动/显式环境测试。

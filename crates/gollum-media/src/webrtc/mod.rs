@@ -10,6 +10,7 @@ mod vp8_rtp;
 
 use std::fmt;
 
+pub use crate::audio::RemoteAudioPacket;
 pub use peer::WebRtcPeer;
 
 /// Payload type used for the VP8 video codec when we are the offerer.
@@ -229,9 +230,21 @@ pub struct OutboundVideoStats {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+pub struct OutboundAudioStats {
+    pub bytes_sent: u64,
+    pub packets_sent: u64,
+    pub target_bitrate: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PeerStats {
     pub selected_pair: Option<CandidatePairStats>,
     pub outbound_video: Option<OutboundVideoStats>,
+    pub outbound_audio: Option<OutboundAudioStats>,
+    /// Remote receiver fraction lost from the latest RTCP receiver report.
+    pub remote_fraction_lost: f64,
+    /// Remote receiver round-trip time in seconds from the latest RTCP report.
+    pub remote_round_trip_time: f64,
     pub transport_bytes_sent: u64,
     pub transport_bytes_received: u64,
     pub relay: bool,

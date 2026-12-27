@@ -5,8 +5,9 @@
 //! as owned [`core::VideoFrame`] values, and capture runs on a dedicated
 //! blocking thread behind the `native-camera` feature.
 
+pub mod audio;
 pub mod capture;
-#[cfg(feature = "vp8")]
+#[cfg(any(feature = "vp8", feature = "opus"))]
 pub mod codec;
 pub mod core;
 pub mod pipeline;

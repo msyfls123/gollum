@@ -27,16 +27,15 @@ use webrtc_rs::peer_connection::{
 use webrtc_rs::rtp_transceiver::RtpSender;
 
 use crate::codec::Vp8Decoder;
-use crate::core::{EncodedVideoFrame, MediaError, VideoFrame};
+use crate::core::{EncodedAudioFrame, EncodedVideoFrame, MediaError, VideoFrame};
 
 use super::vp8_rtp::{Vp8AccessUnit, Vp8RtpAssembler};
 
 use super::{
     CandidatePairStats, CandidateType, DEFAULT_OPUS_PAYLOAD_TYPE, DEFAULT_VP8_PAYLOAD_TYPE,
-    IceCandidateInit,
-    IceConnectionState, IceGatheringState, MediaKind, OutboundVideoStats,
-    PeerConnectionState, PeerStats, SignalingState, WebRtcConfig, WebRtcEvent,
-    candidate_pair_is_relay,
+    IceCandidateInit, IceConnectionState, IceGatheringState, MediaKind, OutboundAudioStats,
+    OutboundVideoStats, PeerConnectionState, PeerStats, RemoteAudioPacket, SignalingState,
+    WebRtcConfig, WebRtcEvent, candidate_pair_is_relay,
 };
 
 static NEXT_SSRC: AtomicU32 = AtomicU32::new(0x1357_9BDF);
@@ -156,6 +155,7 @@ struct EventHandler {
     events: mpsc::UnboundedSender<WebRtcEvent>,
     remote_packets_received: Arc<AtomicU64>,
     remote_video_tx: watch::Sender<Option<Arc<VideoFrame>>>,
+    remote_audio_tx: mpsc::UnboundedSender<RemoteAudioPacket>,
 }
 
 #[async_trait::async_trait]
@@ -217,14 +217,24 @@ impl PeerConnectionEventHandler for EventHandler {
         match kind {
             MediaKind::Video => self.spawn_video_track(track),
             MediaKind::Audio => {
-                // M3 still does not decode audio, but track events must be
-                // drained so the driver's per-track channel never backs up.
+                // Opus RTP packets carry one Opus packet per payload; forward
+                // them to the session-level jitter buffer/decoder without
+                // blocking the WebRTC driver.
                 let packets = Arc::clone(&self.remote_packets_received);
+                let audio_tx = self.remote_audio_tx.clone();
                 tokio::spawn(async move {
                     while let Some(event) = track.poll().await {
                         match event {
-                            TrackRemoteEvent::OnRtpPacket(_) => {
+                            TrackRemoteEvent::OnRtpPacket(packet) => {
                                 packets.fetch_add(1, Ordering::Relaxed);
+                                let packet = RemoteAudioPacket::new(
+                                    packet.header.sequence_number,
+                                    packet.header.timestamp,
+                                    packet.payload.to_vec(),
+                                );
+                                if audio_tx.send(packet).is_err() {
+                                    break;
+                                }
                             }
                             TrackRemoteEvent::OnEnded => break,
                             _ => {}
@@ -319,7 +329,7 @@ impl EventHandler {
     }
 }
 
-struct NegotiatedVideoSender {
+struct NegotiatedMediaSender {
     ssrc: u32,
     payload_type: u8,
 }
@@ -328,17 +338,29 @@ struct LocalVideoTrack {
     track: Arc<TrackLocalStaticSample>,
     sender: Arc<dyn RtpSender>,
     ssrc: u32,
-    negotiated: Option<NegotiatedVideoSender>,
+    negotiated: Option<NegotiatedMediaSender>,
 }
 
-/// A WebRTC peer connection with an optional local VP8 video track.
+struct LocalAudioTrack {
+    track: Arc<TrackLocalStaticSample>,
+    sender: Arc<dyn RtpSender>,
+    ssrc: u32,
+    negotiated: Option<NegotiatedMediaSender>,
+}
+
+/// A WebRTC peer connection with local video/audio tracks and remote media
+/// reception.
 pub struct WebRtcPeer {
     pc: Arc<dyn PeerConnection>,
+    stream_id: String,
     video: Option<LocalVideoTrack>,
+    audio: Option<LocalAudioTrack>,
     remote_packets_received: Arc<AtomicU64>,
     remote_video_tx: watch::Sender<Option<Arc<VideoFrame>>>,
     remote_video_rx: watch::Receiver<Option<Arc<VideoFrame>>>,
+    remote_audio_rx: Option<mpsc::UnboundedReceiver<RemoteAudioPacket>>,
     video_frames_written: AtomicU64,
+    audio_frames_written: AtomicU64,
 }
 
 impl WebRtcPeer {
@@ -386,10 +408,12 @@ impl WebRtcPeer {
 
         let remote_packets_received = Arc::new(AtomicU64::new(0));
         let (remote_video_tx, remote_video_rx) = watch::channel(None);
+        let (remote_audio_tx, remote_audio_rx) = mpsc::unbounded_channel();
         let handler = Arc::new(EventHandler {
             events,
             remote_packets_received: Arc::clone(&remote_packets_received),
             remote_video_tx: remote_video_tx.clone(),
+            remote_audio_tx,
         });
 
         let udp_addrs = if config.local_udp_addrs.is_empty() {
@@ -409,11 +433,15 @@ impl WebRtcPeer {
 
         Ok(Self {
             pc: Arc::new(pc),
+            stream_id: format!("gollum-stream-{}", next_ssrc()),
             video: None,
+            audio: None,
             remote_packets_received,
             remote_video_tx,
             remote_video_rx,
+            remote_audio_rx: Some(remote_audio_rx),
             video_frames_written: AtomicU64::new(0),
+            audio_frames_written: AtomicU64::new(0),
         })
     }
 
@@ -427,7 +455,7 @@ impl WebRtcPeer {
             TrackLocalStaticSample::new(
                 Instant::now(),
                 MediaStreamTrack::new(
-                    format!("gollum-stream-{ssrc}"),
+                    self.stream_id.clone(),
                     format!("gollum-video-{ssrc}"),
                     "gollum-video".to_string(),
                     RtpCodecKind::Video,
@@ -459,6 +487,56 @@ impl WebRtcPeer {
 
     pub fn has_video_track(&self) -> bool {
         self.video.is_some()
+    }
+
+    /// Registers the single local Opus audio track. Calling this twice is a no-op.
+    pub async fn add_audio_track(&mut self) -> Result<(), MediaError> {
+        if self.audio.is_some() {
+            return Ok(());
+        }
+        let ssrc = next_ssrc();
+        let track = Arc::new(
+            TrackLocalStaticSample::new(
+                Instant::now(),
+                MediaStreamTrack::new(
+                    self.stream_id.clone(),
+                    format!("gollum-audio-{ssrc}"),
+                    "gollum-audio".to_string(),
+                    RtpCodecKind::Audio,
+                    vec![RTCRtpEncodingParameters {
+                        rtp_coding_parameters: RTCRtpCodingParameters {
+                            ssrc: Some(ssrc),
+                            ..Default::default()
+                        },
+                        codec: opus_codec(),
+                        ..Default::default()
+                    }],
+                ),
+            )
+            .map_err(map_webrtc_error)?,
+        );
+        let sender = self
+            .pc
+            .add_track(Arc::clone(&track) as Arc<dyn TrackLocal>)
+            .await
+            .map_err(map_webrtc_error)?;
+        self.audio = Some(LocalAudioTrack {
+            track,
+            sender,
+            ssrc,
+            negotiated: None,
+        });
+        Ok(())
+    }
+
+    pub fn has_audio_track(&self) -> bool {
+        self.audio.is_some()
+    }
+
+    /// Returns the receiver for encoded remote audio packets. Only one
+    /// consumer is allowed; subsequent calls return `None`.
+    pub fn take_remote_audio(&mut self) -> Option<mpsc::UnboundedReceiver<RemoteAudioPacket>> {
+        self.remote_audio_rx.take()
     }
 
     /// Adds a receive-only transceiver so the peer can negotiate remote media
@@ -588,7 +666,7 @@ impl WebRtcPeer {
             else {
                 return Ok(false);
             };
-            video.negotiated = Some(NegotiatedVideoSender {
+            video.negotiated = Some(NegotiatedMediaSender {
                 ssrc: video.ssrc,
                 payload_type: codec.payload_type,
             });
@@ -611,8 +689,61 @@ impl WebRtcPeer {
         Ok(true)
     }
 
+    /// Writes one encoded Opus packet to the local audio track. Returns
+    /// `false` when no local audio track or negotiated Opus codec is
+    /// available yet.
+    pub async fn write_audio_frame(
+        &mut self,
+        frame: &EncodedAudioFrame,
+    ) -> Result<bool, MediaError> {
+        if frame.duration.is_zero() {
+            return Err(MediaError::InvalidFormat(
+                "sample duration must be non-zero",
+            ));
+        }
+        let Some(audio) = self.audio.as_mut() else {
+            return Ok(false);
+        };
+        if audio.negotiated.is_none() {
+            let parameters = audio
+                .sender
+                .get_parameters()
+                .await
+                .map_err(map_webrtc_error)?;
+            let Some(codec) = parameters
+                .rtp_parameters
+                .codecs
+                .iter()
+                .find(|codec| codec.rtp_codec.mime_type.eq_ignore_ascii_case(MIME_TYPE_OPUS))
+                .or_else(|| parameters.rtp_parameters.codecs.first())
+            else {
+                return Ok(false);
+            };
+            audio.negotiated = Some(NegotiatedMediaSender {
+                ssrc: audio.ssrc,
+                payload_type: codec.payload_type,
+            });
+        }
+        let negotiated = audio
+            .negotiated
+            .as_ref()
+            .expect("negotiated audio sender");
+        audio
+            .track
+            .sample_writer(negotiated.ssrc, negotiated.payload_type)
+            .write_sample(&Sample {
+                data: Bytes::copy_from_slice(frame.data.as_ref()),
+                duration: frame.duration,
+                ..Sample::new(Instant::now())
+            })
+            .await
+            .map_err(map_webrtc_error)?;
+        self.audio_frames_written.fetch_add(1, Ordering::Relaxed);
+        Ok(true)
+    }
+
     /// Returns a snapshot of the peer's selected candidate pair and outbound
-    /// video stream statistics.
+    /// stream statistics.
     pub async fn stats(&self) -> Result<PeerStats, MediaError> {
         let report = self.pc.get_stats(Instant::now(), StatsSelector::None).await;
         let mut stats = stats_from_report(&report);
@@ -687,10 +818,29 @@ fn stats_from_report(report: &RTCStatsReport) -> PeerStats {
             frames_per_second: stream.frames_per_second,
             target_bitrate: stream.target_bitrate,
         });
+    let outbound_audio = report
+        .outbound_rtp_streams()
+        .find(|stream| stream.sent_rtp_stream_stats.rtp_stream_stats.kind == RtpCodecKind::Audio)
+        .map(|stream| OutboundAudioStats {
+            bytes_sent: stream.sent_rtp_stream_stats.bytes_sent,
+            packets_sent: stream.sent_rtp_stream_stats.packets_sent,
+            target_bitrate: stream.target_bitrate,
+        });
+    let mut remote_fraction_lost = 0.0_f64;
+    let mut remote_round_trip_time = 0.0_f64;
+    for entry in report.iter() {
+        if let RTCStatsReportEntry::RemoteInboundRtp(remote) = entry {
+            remote_fraction_lost = remote_fraction_lost.max(remote.fraction_lost);
+            remote_round_trip_time = remote_round_trip_time.max(remote.round_trip_time);
+        }
+    }
 
     PeerStats {
         selected_pair,
         outbound_video,
+        outbound_audio,
+        remote_fraction_lost,
+        remote_round_trip_time,
         transport_bytes_sent: transport.map(|transport| transport.bytes_sent).unwrap_or(0),
         transport_bytes_received: transport
             .map(|transport| transport.bytes_received)
@@ -715,7 +865,10 @@ fn stats_candidate_type(report: &RTCStatsReport, id: &str) -> Option<CandidateTy
 mod tests {
     use super::*;
     use crate::codec::Vp8Encoder;
-    use crate::core::{MediaTimestamp, PixelFormat, VideoCodec, VideoEncodingConfig, VideoFrame};
+    use crate::codec::{OpusAudioDecoder, OpusAudioEncoder};
+    use crate::core::{
+        AudioFrame, MediaTimestamp, PixelFormat, VideoCodec, VideoEncodingConfig, VideoFrame,
+    };
     use std::collections::VecDeque;
 
     fn video_frame(width: u32, height: u32, value: u8) -> VideoFrame {
@@ -888,6 +1041,165 @@ mod tests {
         while let Ok(event) = offer_events_rx.try_recv() {
             seen.push_back(event);
         }
+        offerer.close().await;
+        answerer.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn offer_uses_one_media_stream_for_video_and_audio() {
+        let (events_tx, _events_rx) = mpsc::unbounded_channel();
+        let mut peer = WebRtcPeer::connect(WebRtcConfig::loopback(Vec::new()), events_tx)
+            .await
+            .expect("peer");
+        peer.add_video_track().await.expect("video track");
+        peer.add_audio_track().await.expect("audio track");
+        let offer = peer.create_offer().await.expect("offer");
+        let msids: Vec<&str> = offer
+            .lines()
+            .filter_map(|line| line.strip_prefix("a=msid:"))
+            .collect();
+        assert_eq!(msids.len(), 2, "expected video and audio msid lines: {offer}");
+        let video_stream = msids
+            .iter()
+            .find(|line| line.contains("gollum-video-"))
+            .and_then(|line| line.split_whitespace().next())
+            .expect("video msid stream id");
+        let audio_stream = msids
+            .iter()
+            .find(|line| line.contains("gollum-audio-"))
+            .and_then(|line| line.split_whitespace().next())
+            .expect("audio msid stream id");
+        assert_eq!(
+            video_stream, audio_stream,
+            "video and audio tracks must share one MediaStream id: {offer}"
+        );
+        peer.close().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn loopback_peers_exchange_opus_audio() {
+        let (offer_events_tx, mut offer_events_rx) = mpsc::unbounded_channel();
+        let (answer_events_tx, mut answer_events_rx) = mpsc::unbounded_channel();
+        let mut offerer = WebRtcPeer::connect(WebRtcConfig::loopback(Vec::new()), offer_events_tx)
+            .await
+            .expect("offerer");
+        let mut answerer =
+            WebRtcPeer::connect(WebRtcConfig::loopback(Vec::new()), answer_events_tx)
+                .await
+                .expect("answerer");
+        let mut offer_audio_rx = offerer.take_remote_audio().expect("offer audio receiver");
+        let mut answer_audio_rx = answerer.take_remote_audio().expect("answer audio receiver");
+
+        offerer.add_audio_track().await.expect("offerer audio track");
+        let offer_sdp = offerer.create_offer().await.expect("offer");
+        assert!(offer_sdp.contains("m=audio"), "offer should include audio");
+        assert!(offer_sdp.contains("opus"), "offer should include Opus");
+        answerer
+            .set_remote_offer(offer_sdp)
+            .await
+            .expect("remote offer");
+        answerer.add_audio_track().await.expect("answerer audio track");
+        let answer_sdp = answerer.create_answer().await.expect("answer");
+        offerer
+            .set_remote_answer(answer_sdp)
+            .await
+            .expect("remote answer");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            drain_candidates(&mut offer_events_rx, &answerer).await;
+            drain_candidates(&mut answer_events_rx, &offerer).await;
+            let offer_stats = offerer.stats().await.expect("offer stats");
+            let answer_stats = answerer.stats().await.expect("answer stats");
+            if offer_stats.selected_pair.is_some() && answer_stats.selected_pair.is_some() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for loopback ICE connection"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let mut encoder = OpusAudioEncoder::new(32_000).expect("opus encoder");
+        let mut decoder = OpusAudioDecoder::new().expect("opus decoder");
+        let mut pcm = Vec::with_capacity(960 * 2);
+        for index in 0..960 {
+            let sample =
+                0.4 * (2.0 * std::f32::consts::PI * 440.0 * index as f32 / 48_000.0).sin();
+            pcm.push(sample);
+            pcm.push(sample);
+        }
+        let frame = AudioFrame::stereo_48k(pcm);
+        let encoded = encoder.encode(&frame).expect("encode audio");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut decoded_frames = Vec::new();
+        let mut offer_decoded_frames = Vec::new();
+        let mut offer_sent_frames = 0;
+        let mut answer_sent_frames = 0;
+        while Instant::now() < deadline {
+            if offerer.write_audio_frame(&encoded).await.expect("offer write") {
+                offer_sent_frames += 1;
+            }
+            if answerer
+                .write_audio_frame(&encoded)
+                .await
+                .expect("answer write")
+            {
+                answer_sent_frames += 1;
+            }
+            drain_candidates(&mut offer_events_rx, &answerer).await;
+            drain_candidates(&mut answer_events_rx, &offerer).await;
+            while let Ok(packet) = answer_audio_rx.try_recv() {
+                decoded_frames.push(
+                    decoder
+                        .decode(&packet.payload)
+                        .expect("decode remote audio"),
+                );
+            }
+            while let Ok(packet) = offer_audio_rx.try_recv() {
+                offer_decoded_frames.push(
+                    decoder
+                        .decode(&packet.payload)
+                        .expect("decode remote audio"),
+                );
+            }
+            if offer_sent_frames > 0
+                && answer_sent_frames > 0
+                && decoded_frames.len() >= 3
+                && offer_decoded_frames.len() >= 3
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            decoded_frames
+                .iter()
+                .any(|frame| frame.rms() > 0.01 && frame.data.len() == 960 * 2),
+            "expected decoded remote Opus frames: decoded={} sent={}",
+            decoded_frames.len(),
+            offer_sent_frames,
+        );
+        assert!(
+            offer_decoded_frames
+                .iter()
+                .any(|frame| frame.rms() > 0.01 && frame.data.len() == 960 * 2),
+            "expected answerer audio at offerer: decoded={} answer_sent={} offer_sent={}",
+            offer_decoded_frames.len(),
+            answer_sent_frames,
+            offer_sent_frames,
+        );
+        let offer_stats = offerer.stats().await.expect("offer stats");
+        assert!(
+            offer_stats
+                .outbound_audio
+                .as_ref()
+                .is_some_and(|audio| audio.packets_sent > 0),
+            "offerer should report outbound audio stats: {offer_stats:?}"
+        );
+
         offerer.close().await;
         answerer.close().await;
     }

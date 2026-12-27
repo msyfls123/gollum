@@ -8,7 +8,7 @@ gollum-auth = { path = "../../crates/gollum-auth" }
 gollum-call = { path = "../../crates/gollum-call" }
 gollum-core = { path = "../../crates/gollum-core" }
 gollum-location = { path = "../../crates/gollum-location" }
-gollum-media = { path = "../../crates/gollum-media", features = ["native-camera", "webrtc"] }
+gollum-media = { path = "../../crates/gollum-media", features = ["native-camera", "webrtc", "audio"] }
 gollum-storage = { path = "../../crates/gollum-storage" }
 gpui = "0.3.0"
 gpui-kit = "1.1.0"

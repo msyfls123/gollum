@@ -16,6 +16,10 @@ License: MIT
 Authors: Carl Lerche <me@carllerche.com>, Sean McArthur <sean@seanmonstar.com>
 Repository: https://github.com/tokio-rs/bytes
 
+## cpal 0.18.2
+License: Apache-2.0
+Repository: https://github.com/RustAudio/cpal
+
 ## dirs 6.0.0
 License: MIT OR Apache-2.0
 Authors: Simon Ochsenreither <simon@ochsenreither.de>
@@ -50,6 +54,11 @@ Repository: https://github.com/image-rs/image
 License: Apache-2.0
 Authors: l1npengtul <l1npengtul@protonmail.com>
 Repository: https://github.com/l1npengtul/nokhwa
+
+## opus-rs 0.1.42
+License: BSD-3-Clause
+Authors: jinti<shenjindi@fourz.cn>
+Repository: https://github.com/restsend/opus-rs
 
 ## reqwest 0.12.28
 License: MIT OR Apache-2.0

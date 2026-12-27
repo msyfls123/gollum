@@ -22,6 +22,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 
 use gollum_call::{CallSnapshot, ConnectionState, PeerCallSnapshot};
 
+use crate::audio::{AudioService, MicrophoneState};
 use crate::controller;
 use crate::elements::default_avatar;
 use crate::media::{MediaService, MediaState};
@@ -76,6 +77,17 @@ fn render_peer_stats(user_id: &str, peer: &PeerCallSnapshot) -> AnyElement {
                 video.packets_sent,
             ));
         }
+        if let Some(audio) = &stats.outbound_audio {
+            lines.push(format!(
+                "Outbound audio: {} bytes · {} packets",
+                audio.bytes_sent, audio.packets_sent,
+            ));
+        }
+        lines.push(format!(
+            "Remote receiver: loss {:.1}% · RTT {:.0} ms",
+            stats.remote_fraction_lost * 100.0,
+            stats.remote_round_trip_time * 1000.0,
+        ));
         lines.push(format!(
             "Transport: {} B sent · {} B received · remote packets {}",
             stats.transport_bytes_sent, stats.transport_bytes_received, peer.remote_packets_received,
@@ -97,14 +109,16 @@ fn render_peer_stats(user_id: &str, peer: &PeerCallSnapshot) -> AnyElement {
         .into_any_element()
 }
 
-/// Calls route: local camera preview plus CallRoom room join and M2 status.
+/// Calls route: local audio/video preview plus CallRoom room join and status.
 pub struct CallView {
     media: Option<Entity<MediaService>>,
+    audio: Option<Entity<AudioService>>,
     call: Option<Entity<crate::call::CallService>>,
     room_input: Entity<InputState>,
     password_input: Entity<InputState>,
     join_error: Option<String>,
     _service_subscription: Option<Subscription>,
+    _audio_subscription: Option<Subscription>,
     _call_subscription: Option<Subscription>,
     _release_subscription: Option<Subscription>,
     _input_subscriptions: Vec<Subscription>,
@@ -113,6 +127,7 @@ pub struct CallView {
 impl CallView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let media = controller::media_service(cx);
+        let audio = controller::audio_service(cx);
         let call = controller::call_service(cx);
         let room_input = cx.new(|cx| InputState::new(window, cx).placeholder("Room ID"));
         let password_input = cx.new(|cx| {
@@ -126,6 +141,21 @@ impl CallView {
                 let active = media.read(cx).is_capture_active();
                 if let Some(call) = this.call.clone() {
                     call.update(cx, |service, cx| service.set_local_video(active, cx));
+                }
+                cx.notify();
+            })
+        });
+        let audio_subscription = audio.as_ref().map(|audio| {
+            cx.observe(audio, |this: &mut Self, audio, cx| {
+                let (active, muted) = {
+                    let service = audio.read(cx);
+                    (service.is_capture_active(), service.is_muted())
+                };
+                if let Some(call) = this.call.clone() {
+                    call.update(cx, |service, cx| {
+                        service.set_local_audio(active, cx);
+                        service.set_microphone_muted(muted, cx);
+                    });
                 }
                 cx.notify();
             })
@@ -162,6 +192,9 @@ impl CallView {
             if let Some(call) = view.call.clone() {
                 call.update(cx, |service, cx| service.leave(cx));
             }
+            if let Some(audio) = view.audio.clone() {
+                audio.update(cx, |service, cx| service.release(cx));
+            }
         }));
 
         if let Some(media) = &media {
@@ -170,11 +203,13 @@ impl CallView {
 
         Self {
             media,
+            audio,
             call,
             room_input,
             password_input,
             join_error: None,
             _service_subscription: service_subscription,
+            _audio_subscription: audio_subscription,
             _call_subscription: call_subscription,
             _release_subscription: release_subscription,
             _input_subscriptions: input_subscriptions,
@@ -196,6 +231,24 @@ impl CallView {
     fn refresh_devices(&mut self, cx: &mut Context<Self>) {
         if let Some(media) = &self.media {
             media.update(cx, |service, cx| service.refresh_devices(cx));
+        }
+    }
+
+    fn start_microphone(&mut self, cx: &mut Context<Self>) {
+        if let Some(audio) = &self.audio {
+            audio.update(cx, |service, cx| service.start_microphone(cx));
+        }
+    }
+
+    fn stop_microphone(&mut self, cx: &mut Context<Self>) {
+        if let Some(audio) = &self.audio {
+            audio.update(cx, |service, cx| service.stop_microphone(cx));
+        }
+    }
+
+    fn set_microphone_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
+        if let Some(audio) = &self.audio {
+            audio.update(cx, |service, cx| service.set_muted(muted, cx));
         }
     }
 
@@ -347,6 +400,96 @@ impl CallView {
                     .disabled(loading_devices || is_starting || is_running)
                     .on_click(cx.listener(|view, _, _, cx| view.refresh_devices(cx))),
             )
+    }
+
+    fn render_microphone_controls(
+        &self,
+        state: MicrophoneState,
+        muted: bool,
+        volume: f32,
+        remote_volume: f32,
+        mic_error: Option<String>,
+        playback_error: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let is_running = matches!(state, MicrophoneState::Running);
+        let is_starting = matches!(state, MicrophoneState::Starting);
+        let can_toggle_mute = is_running || is_starting;
+
+        let mic_button = if is_running {
+            Button::new("call-mic-stop")
+                .secondary()
+                .label("Stop microphone")
+                .on_click(cx.listener(|view, _, _, cx| view.stop_microphone(cx)))
+        } else if is_starting {
+            Button::new("call-mic-start")
+                .primary()
+                .label("Starting...")
+                .loading(true)
+                .disabled(true)
+                .on_click(cx.listener(|view, _, _, cx| view.start_microphone(cx)))
+        } else if matches!(state, MicrophoneState::Failed) {
+            Button::new("call-mic-start")
+                .primary()
+                .label("Retry microphone")
+                .on_click(cx.listener(|view, _, _, cx| view.start_microphone(cx)))
+        } else {
+            Button::new("call-mic-start")
+                .primary()
+                .label("Start microphone")
+                .on_click(cx.listener(|view, _, _, cx| view.start_microphone(cx)))
+        };
+
+        let muted_color = cx.theme().muted_foreground;
+
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(mic_button)
+                    .child(
+                        Switch::new("call-mic-mute")
+                            .checked(muted)
+                            .label("Mute microphone")
+                            .disabled(!can_toggle_mute)
+                            .on_click(cx.listener(|view, checked: &bool, _, cx| {
+                                view.set_microphone_muted(*checked, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted_color)
+                            .child(format!("Microphone level: {:.0}%", volume * 100.0)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted_color)
+                            .child(format!("Remote audio: {:.0}%", remote_volume * 100.0)),
+                    ),
+            )
+            .when_some(mic_error, |this, message| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(format!("Microphone error: {message}")),
+                )
+            })
+            .when_some(playback_error, |this, message| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(format!("Audio playback is unavailable: {message}")),
+                )
+            })
     }
 
     fn render_call_controls(
@@ -756,6 +899,35 @@ impl Render for CallView {
             )
         };
 
+        let (
+            mic_state,
+            mic_muted,
+            mic_volume,
+            remote_volume,
+            mic_error,
+            playback_error,
+        ) = match &self.audio {
+            Some(audio) => {
+                let service = audio.read(cx);
+                (
+                    service.state(),
+                    service.is_muted(),
+                    service.volume(),
+                    service.remote_volume(),
+                    service.error().map(|error| error.to_string()),
+                    service.playback_error().map(str::to_string),
+                )
+            }
+            None => (
+                MicrophoneState::Idle,
+                false,
+                0.0,
+                0.0,
+                None,
+                None,
+            ),
+        };
+
         let (call_active, relay_only, call_snapshot, call_error, remote_previews) = match &self.call
         {
             Some(call) => {
@@ -843,7 +1015,7 @@ impl Render for CallView {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Start the camera below before joining to send video. Joining without a camera negotiates receive-only video."),
+                                    .child("Start the camera and microphone below before joining to send video and audio. Joining without them negotiates receive-only tracks."),
                             )
                             .child(self.render_call_controls(
                                 call_active,
@@ -851,6 +1023,16 @@ impl Render for CallView {
                                 call_snapshot.room.connection,
                                 cx,
                             ))
+                            .when(call_snapshot.video_degraded, |this| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(
+                                            "Video quality is reduced to keep audio reliable under limited bandwidth.",
+                                        ),
+                                )
+                            })
                             .when_some(call_snapshot.notice.clone(), |this, notice| {
                                 this.child(
                                     div()
@@ -887,6 +1069,31 @@ impl Render for CallView {
                                         "The preview stays on the latest frame, so a slow UI never accumulates old frames.",
                                     ),
                             ),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_3()
+                            .p_4()
+                            .rounded(cx.theme().radius_lg)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().muted)
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Microphone"),
+                            )
+                            .child(self.render_microphone_controls(
+                                mic_state,
+                                mic_muted,
+                                mic_volume,
+                                remote_volume,
+                                mic_error,
+                                playback_error,
+                                cx,
+                            )),
                     )
                     .child(self.render_preview(
                         preview,

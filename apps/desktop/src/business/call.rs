@@ -34,6 +34,8 @@ fn call_runtime() -> &'static tokio::runtime::Runtime {
 pub struct CallService {
     relay_only: bool,
     local_video: bool,
+    local_audio: bool,
+    microphone_muted: bool,
     snapshot: CallSnapshot,
     remote_previews: BTreeMap<String, Arc<RenderImage>>,
     error: Option<String>,
@@ -42,7 +44,9 @@ pub struct CallService {
     state_task: Option<Task<()>>,
     events_task: Option<Task<()>>,
     frames_task: Option<Task<()>>,
+    audio_frames_task: Option<Task<()>>,
     remote_videos_task: Option<Task<()>>,
+    remote_audio_task: Option<Task<()>>,
 }
 
 impl CallService {
@@ -50,6 +54,8 @@ impl CallService {
         Self {
             relay_only: false,
             local_video: false,
+            local_audio: false,
+            microphone_muted: false,
             snapshot: CallSnapshot::default(),
             remote_previews: BTreeMap::new(),
             error: None,
@@ -58,7 +64,9 @@ impl CallService {
             state_task: None,
             events_task: None,
             frames_task: None,
+            audio_frames_task: None,
             remote_videos_task: None,
+            remote_audio_task: None,
         }
     }
 
@@ -126,10 +134,23 @@ impl CallService {
             }
             None => (false, None),
         };
+        let audio = controller::audio_service(cx);
+        let (local_audio, microphone_muted, audio_frames_rx) = match &audio {
+            Some(audio) => {
+                let service = audio.read(cx);
+                (
+                    service.is_capture_active(),
+                    service.is_muted(),
+                    Some(service.subscribe_frames()),
+                )
+            }
+            None => (false, false, None),
+        };
 
         let mut config = CallMediaConfig::production(Some(cookie));
         config.relay_only = self.relay_only;
         config.local_video = local_video;
+        config.local_audio = local_audio;
 
         let spawned = {
             let _guard = call_runtime().enter();
@@ -143,10 +164,15 @@ impl CallService {
         let mut state_rx = session.subscribe();
         let mut events_rx = session.take_events();
         let mut remote_videos_rx = session.subscribe_remote_videos();
+        let mut remote_audio_rx = session.take_remote_audio();
         let sink = session.frame_sink();
+        let audio_sink = session.audio_sink();
 
         if let Err(error) = session.join(room_id, password) {
             return self.fail(&error.to_string(), cx);
+        }
+        if local_audio {
+            let _ = session.set_microphone_muted(microphone_muted);
         }
 
         self.generation = self.generation.wrapping_add(1);
@@ -154,8 +180,32 @@ impl CallService {
         self.snapshot = CallSnapshot::default();
         self.remote_previews.clear();
         self.local_video = local_video;
+        self.local_audio = local_audio;
+        self.microphone_muted = microphone_muted;
         self.error = None;
         self.session = Some(session);
+
+        if let Some(audio) = &audio {
+            audio.update(cx, |service, cx| service.start_playback(cx));
+        }
+
+        if let Some(mut audio_rx) = remote_audio_rx.take() {
+            let audio_handle = audio.clone();
+            let remote_audio_task = cx.spawn(async move |_this, cx| {
+                while let Some(mut frame) = audio_rx.recv().await {
+                    // If the UI fell behind (for example during a device
+                    // change), drop stale frames so playout latency cannot
+                    // accumulate into a permanent delay.
+                    while let Ok(newer) = audio_rx.try_recv() {
+                        frame = newer;
+                    }
+                    if let Some(audio) = &audio_handle {
+                        audio.update(cx, |service, cx| service.push_remote_audio(frame, cx));
+                    }
+                }
+            });
+            self.remote_audio_task = Some(remote_audio_task);
+        }
 
         let state_task = cx.spawn(async move |this, cx| {
             loop {
@@ -264,6 +314,18 @@ impl CallService {
             });
             self.frames_task = Some(frames_task);
         }
+        if let (Some(mut audio_rx), Some(audio_sink)) = (audio_frames_rx, audio_sink) {
+            let audio_frames_task = cx.spawn(async move |_this, _cx| loop {
+                match audio_rx.recv().await {
+                    Ok(frame) => {
+                        let _ = audio_sink.try_push(frame);
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            });
+            self.audio_frames_task = Some(audio_frames_task);
+        }
         cx.notify();
         Ok(())
     }
@@ -283,6 +345,36 @@ impl CallService {
         }
     }
 
+    /// Mirrors microphone capture state into the active call so starting or
+    /// stopping the microphone after joining adds a track and renegotiates.
+    pub fn set_local_audio(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.local_audio == active {
+            return;
+        }
+        self.local_audio = active;
+        if let Some(session) = &self.session
+            && let Err(error) = session.set_local_audio(active)
+        {
+            self.error = Some(error.to_string());
+            cx.notify();
+        }
+    }
+
+    /// Mirrors microphone mute state into the active call. Mute keeps the
+    /// capture device and audio track active while sending silent Opus frames.
+    pub fn set_microphone_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
+        if self.microphone_muted == muted {
+            return;
+        }
+        self.microphone_muted = muted;
+        if let Some(session) = &self.session
+            && let Err(error) = session.set_microphone_muted(muted)
+        {
+            self.error = Some(error.to_string());
+            cx.notify();
+        }
+    }
+
     /// Leaves the active call and releases the camera/encoder/session resources.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = self.session.take() {
@@ -291,12 +383,23 @@ impl CallService {
         self.state_task = None;
         self.events_task = None;
         self.frames_task = None;
+        self.audio_frames_task = None;
         self.remote_videos_task = None;
+        self.remote_audio_task = None;
+        self.local_audio = false;
+        self.microphone_muted = false;
+        self.stop_audio_playback(cx);
         self.generation = self.generation.wrapping_add(1);
         self.snapshot = CallSnapshot::default();
         self.remote_previews.clear();
         self.error = None;
         cx.notify();
+    }
+
+    fn stop_audio_playback(&self, cx: &mut Context<Self>) {
+        if let Some(audio) = controller::audio_service(cx) {
+            audio.update(cx, |service, cx| service.stop_playback(cx));
+        }
     }
 
     fn fail(&mut self, message: &str, cx: &mut Context<Self>) -> Result<(), String> {
@@ -322,9 +425,14 @@ impl CallService {
                 self.snapshot = CallSnapshot::default();
                 self.session = None;
                 self.frames_task = None;
+                self.audio_frames_task = None;
                 self.remote_videos_task = None;
+                self.remote_audio_task = None;
+                self.local_audio = false;
+                self.microphone_muted = false;
                 self.remote_previews.clear();
                 self.error = None;
+                self.stop_audio_playback(cx);
                 cx.notify();
             }
             CallEvent::Room(RoomEvent::RoomClosed {
@@ -338,8 +446,13 @@ impl CallService {
                 self.snapshot.room.closed_at = Some(closed_at);
                 self.session = None;
                 self.frames_task = None;
+                self.audio_frames_task = None;
                 self.remote_videos_task = None;
+                self.remote_audio_task = None;
+                self.local_audio = false;
+                self.microphone_muted = false;
                 self.remote_previews.clear();
+                self.stop_audio_playback(cx);
                 cx.notify();
             }
             CallEvent::Notice(notice) => {
