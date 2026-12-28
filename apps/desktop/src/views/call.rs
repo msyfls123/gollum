@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use gpui::{
     Anchor, App, AppContext as _, AnyElement, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement,
-    ObjectFit, ParentElement, Render, RenderImage, StatefulInteractiveElement as _, Styled,
-    StyledImage as _, Subscription, Window, div, img, px, rgb,
+    IntoElement, ObjectFit, ParentElement, Render, RenderImage, ScrollHandle,
+    StatefulInteractiveElement as _, Styled, StyledImage as _, Subscription, Window, div, img, px,
+    rgb, rgba,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -36,6 +36,49 @@ fn connection_label(state: ConnectionState) -> &'static str {
         ConnectionState::Reconnecting => "Reconnecting...",
         ConnectionState::Closed => "Closed",
     }
+}
+
+fn format_chat_time(sent_at: &str) -> String {
+    // ISO-8601 timestamps like `2026-12-23T01:00:00.000Z`: show HH:MM in UTC.
+    sent_at
+        .get(11..16)
+        .map(|time| format!("{time} UTC"))
+        .unwrap_or_else(|| sent_at.to_string())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CallTileId {
+    Local,
+    Remote(String),
+}
+
+impl CallTileId {
+    fn key(&self) -> String {
+        match self {
+            Self::Local => "local".to_string(),
+            Self::Remote(user_id) => format!("remote-{user_id}"),
+        }
+    }
+}
+
+#[derive(Clone)]
+enum TilePlaceholder {
+    Loading(String),
+    NoCamera(String),
+    Failed(String),
+    Off(String),
+    Remote { camera_off: bool },
+}
+
+#[derive(Clone)]
+struct CallTileData {
+    id: CallTileId,
+    label: String,
+    email: Option<String>,
+    image: Option<Arc<RenderImage>>,
+    placeholder: TilePlaceholder,
+    camera_on: bool,
+    microphone_on: bool,
 }
 
 fn candidate_label(candidate: gollum_call::CandidateType) -> &'static str {
@@ -116,7 +159,12 @@ pub struct CallView {
     call: Option<Entity<crate::call::CallService>>,
     room_input: Entity<InputState>,
     password_input: Entity<InputState>,
+    chat_input: Entity<InputState>,
     join_error: Option<String>,
+    chat_error: Option<String>,
+    chat_scroll: ScrollHandle,
+    last_chat_len: usize,
+    focused_tile: Option<CallTileId>,
     _service_subscription: Option<Subscription>,
     _audio_subscription: Option<Subscription>,
     _call_subscription: Option<Subscription>,
@@ -134,6 +182,9 @@ impl CallView {
             InputState::new(window, cx)
                 .placeholder("Password (optional)")
                 .masked(true)
+        });
+        let chat_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Type a message...")
         });
 
         let service_subscription = media.as_ref().map(|media| {
@@ -184,6 +235,15 @@ impl CallView {
                     }
                 },
             ),
+            cx.subscribe_in(
+                &chat_input,
+                window,
+                |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.send_chat(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
         ];
         let release_subscription = Some(cx.on_release(|view: &mut Self, cx: &mut App| {
             if let Some(media) = view.media.clone() {
@@ -207,7 +267,12 @@ impl CallView {
             call,
             room_input,
             password_input,
+            chat_input,
             join_error: None,
+            chat_error: None,
+            chat_scroll: ScrollHandle::new(),
+            last_chat_len: 0,
+            focused_tile: None,
             _service_subscription: service_subscription,
             _audio_subscription: audio_subscription,
             _call_subscription: call_subscription,
@@ -273,6 +338,9 @@ impl CallView {
         match result {
             Ok(()) => {
                 self.join_error = None;
+                self.chat_error = None;
+                self.focused_tile = None;
+                self.last_chat_len = 0;
                 self.password_input
                     .update(cx, |input, cx| input.set_value("", window, cx));
                 cx.notify();
@@ -289,6 +357,43 @@ impl CallView {
             call.update(cx, |service, cx| service.leave(cx));
         }
         self.join_error = None;
+        self.chat_error = None;
+        self.focused_tile = None;
+        self.last_chat_len = 0;
+        cx.notify();
+    }
+
+    fn send_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.chat_input.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let Some(call) = self.call.clone() else {
+            self.chat_error = Some("Call service is unavailable.".to_string());
+            cx.notify();
+            return;
+        };
+        let result = call.update(cx, |service, _| service.send_chat(text));
+        match result {
+            Ok(()) => {
+                self.chat_error = None;
+                self.chat_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                cx.notify();
+            }
+            Err(message) => {
+                self.chat_error = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn toggle_spotlight(&mut self, id: CallTileId, cx: &mut Context<Self>) {
+        if self.focused_tile.as_ref() == Some(&id) {
+            self.focused_tile = None;
+        } else {
+            self.focused_tile = Some(id);
+        }
         cx.notify();
     }
 
@@ -637,132 +742,16 @@ impl CallView {
             })
     }
 
-    fn render_preview(
-        &self,
-        preview: Option<std::sync::Arc<gpui::RenderImage>>,
-        state: &MediaState,
-        devices_empty: bool,
-        loading_devices: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let container = div()
-            .w_full()
-            .max_w(px(720.0))
-            .aspect_ratio(4.0 / 3.0)
-            .rounded(cx.theme().radius_lg)
-            .border_1()
-            .border_color(cx.theme().border)
-            .overflow_hidden()
-            .bg(rgb(0x000000));
-
-        if let Some(image) = preview {
-            return container.child(
-                img(image)
-                    .size_full()
-                    .object_fit(ObjectFit::Contain),
-            );
-        }
-
-        let content = if loading_devices {
-            v_flex()
-                .gap_2()
-                .items_center()
-                .child(Spinner::new())
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Loading cameras..."),
-                )
-                .into_any_element()
-        } else if devices_empty {
-            v_flex()
-                .gap_2()
-                .items_center()
-                .child(
-                    Icon::new(IconName::CameraOff)
-                        .with_size(px(48.0))
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("No camera was found"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Connect a camera and click Refresh."),
-                )
-                .into_any_element()
-        } else if matches!(state, MediaState::Starting) {
-            v_flex()
-                .gap_2()
-                .items_center()
-                .child(Spinner::new())
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Starting camera..."),
-                )
-                .into_any_element()
-        } else if matches!(state, MediaState::Failed) {
-            v_flex()
-                .gap_2()
-                .items_center()
-                .child(
-                    Icon::new(IconName::CameraOff)
-                        .with_size(px(48.0))
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Preview unavailable"),
-                )
-                .into_any_element()
-        } else {
-            v_flex()
-                .gap_2()
-                .items_center()
-                .child(
-                    Icon::new(IconName::Camera)
-                        .with_size(px(48.0))
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Camera preview is off"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Click \"Start camera\" to begin previewing."),
-                )
-                .into_any_element()
-        };
-
-        container.child(
-            v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .p_6()
-                .child(content),
-        )
-    }
-
-    fn render_remote_videos(
+    fn render_stage(
         &self,
         snapshot: &CallSnapshot,
         remote_previews: &BTreeMap<String, Arc<RenderImage>>,
+        local_preview: Option<Arc<RenderImage>>,
+        media_state: &MediaState,
+        devices_empty: bool,
+        loading_devices: bool,
+        mic_state: MicrophoneState,
+        mic_muted: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let self_id = snapshot
@@ -770,6 +759,29 @@ impl CallView {
             .self_participant
             .as_ref()
             .map(|participant| participant.user_id.clone());
+
+        let local_placeholder = if loading_devices {
+            TilePlaceholder::Loading("Loading cameras...".to_string())
+        } else if devices_empty {
+            TilePlaceholder::NoCamera("No camera was found".to_string())
+        } else if matches!(media_state, MediaState::Starting) {
+            TilePlaceholder::Loading("Starting camera...".to_string())
+        } else if matches!(media_state, MediaState::Failed) {
+            TilePlaceholder::Failed("Preview unavailable".to_string())
+        } else {
+            TilePlaceholder::Off("Camera preview is off".to_string())
+        };
+
+        let mut tiles = vec![CallTileData {
+            id: CallTileId::Local,
+            label: "You".to_string(),
+            email: None,
+            image: local_preview,
+            placeholder: local_placeholder,
+            camera_on: matches!(media_state, MediaState::Running),
+            microphone_on: matches!(mic_state, MicrophoneState::Running) && !mic_muted,
+        }];
+
         let mut participants: Vec<(String, String)> = Vec::new();
         for participant in &snapshot.room.participants {
             if Some(participant.user_id.as_str()) == self_id.as_deref() {
@@ -785,74 +797,359 @@ impl CallView {
                 participants.push((user_id.clone(), user_id.clone()));
             }
         }
-        if participants.is_empty() {
-            return div().into_any_element();
+        for (user_id, email) in participants {
+            let remote_media = snapshot.room.remote_media.get(&user_id);
+            let camera_on = remote_media.is_none_or(|state| state.camera);
+            let microphone_on = remote_media.is_none_or(|state| state.microphone);
+            let image = if camera_on {
+                remote_previews.get(&user_id).cloned()
+            } else {
+                None
+            };
+            tiles.push(CallTileData {
+                id: CallTileId::Remote(user_id),
+                label: email.clone(),
+                email: Some(email),
+                image,
+                placeholder: TilePlaceholder::Remote {
+                    camera_off: !camera_on,
+                },
+                camera_on,
+                microphone_on,
+            });
         }
 
-        let muted = cx.theme().muted_foreground;
-        let tiles: Vec<AnyElement> = participants
-            .iter()
-            .map(|(user_id, email)| {
-                let camera_off = snapshot
-                    .room
-                    .remote_media
-                    .get(user_id)
-                    .is_some_and(|state| !state.camera);
-                let preview = if camera_off {
-                    None
-                } else {
-                    remote_previews.get(user_id).cloned()
-                };
-                let viewport = div()
-                    .w_full()
-                    .aspect_ratio(4.0 / 3.0)
-                    .rounded(cx.theme().radius_lg)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .overflow_hidden()
-                    .bg(rgb(0x000000));
-                let viewport = if let Some(image) = preview {
-                    viewport
-                        .child(img(image).size_full().object_fit(ObjectFit::Contain))
-                        .into_any_element()
-                } else {
-                    let label = if camera_off {
-                        "Camera off"
-                    } else {
-                        "Waiting for video..."
-                    };
-                    viewport
+        let focused = self
+            .focused_tile
+            .clone()
+            .filter(|id| tiles.iter().any(|tile| &tile.id == id));
+        let stage: AnyElement =
+            if let Some(focused_id) = focused.as_ref().filter(|_| tiles.len() > 1) {
+                let focused_tile = tiles.iter().find(|tile| &tile.id == focused_id);
+                let others: Vec<CallTileData> = tiles
+                    .iter()
+                    .filter(|tile| &tile.id != focused_id)
+                    .cloned()
+                    .collect();
+                if let Some(focused_tile) = focused_tile {
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .child(Self::render_tile(focused_tile, false, true, cx)),
+                        )
                         .child(
                             v_flex()
-                                .size_full()
-                                .items_center()
-                                .justify_center()
+                                .w(px(150.0))
+                                .flex_shrink_0()
                                 .gap_2()
-                                .p_4()
-                                .child(default_avatar(email, 64.0))
-                                .child(div().text_xs().text_color(muted).child(label)),
+                                .children(
+                                    others
+                                        .iter()
+                                        .map(|tile| Self::render_tile(tile, true, false, cx)),
+                                ),
                         )
                         .into_any_element()
+                } else {
+                    div().into_any_element()
+                }
+            } else {
+                let cols: u16 = if tiles.len() <= 1 { 1 } else { 2 };
+                div()
+                    .w_full()
+                    .grid()
+                    .grid_cols(cols)
+                    .gap_3()
+                    .children(
+                        tiles
+                            .iter()
+                            .map(|tile| Self::render_tile(tile, false, false, cx)),
+                    )
+                    .into_any_element()
+            };
+
+        v_flex()
+            .w_full()
+            .max_w(px(960.0))
+            .gap_2()
+            .child(stage)
+            .into_any_element()
+    }
+
+    fn render_tile(
+        tile: &CallTileData,
+        compact: bool,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let icon_size = if compact { 28.0 } else { 48.0 };
+
+        let content: AnyElement = if let Some(image) = tile.image.clone() {
+            img(image)
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element()
+        } else {
+            let mut placeholder = v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .p_4();
+            match &tile.placeholder {
+                TilePlaceholder::Loading(text) => {
+                    placeholder = placeholder.child(Spinner::new());
+                    if !compact {
+                        placeholder = placeholder.child(
+                            div().text_xs().text_color(muted).child(text.clone()),
+                        );
+                    }
+                }
+                TilePlaceholder::NoCamera(text) | TilePlaceholder::Failed(text) => {
+                    placeholder = placeholder.child(
+                        Icon::new(IconName::CameraOff)
+                            .with_size(px(icon_size))
+                            .text_color(muted),
+                    );
+                    if !compact {
+                        placeholder = placeholder.child(
+                            div().text_xs().text_color(muted).child(text.clone()),
+                        );
+                    }
+                }
+                TilePlaceholder::Off(text) => {
+                    placeholder = placeholder.child(
+                        Icon::new(IconName::Camera)
+                            .with_size(px(icon_size))
+                            .text_color(muted),
+                    );
+                    if !compact {
+                        placeholder = placeholder.child(
+                            div().text_xs().text_color(muted).child(text.clone()),
+                        );
+                    }
+                }
+                TilePlaceholder::Remote { camera_off } => {
+                    let email = tile.email.as_deref().unwrap_or(&tile.label);
+                    placeholder = placeholder.child(default_avatar(email, icon_size));
+                    if !compact {
+                        placeholder = placeholder.child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(if *camera_off {
+                                    "Camera off"
+                                } else {
+                                    "Waiting for video..."
+                                }),
+                        );
+                    }
+                }
+            }
+            placeholder.into_any_element()
+        };
+
+        let label_color = rgb(0xffffff);
+        let mut label_row = h_flex().w_full().items_center().gap_2().child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(label_color)
+                .child(tile.label.clone()),
+        );
+        if !tile.microphone_on {
+            label_row = label_row.child(
+                Icon::new(IconName::MicOff)
+                    .with_size(px(14.0))
+                    .text_color(label_color),
+            );
+        }
+        if !tile.camera_on {
+            label_row = label_row.child(
+                Icon::new(IconName::VideoOff)
+                    .with_size(px(14.0))
+                    .text_color(label_color),
+            );
+        }
+
+        let tile_id = tile.id.clone();
+        div()
+            .id(format!("call-tile-{}", tile.id.key()))
+            .w_full()
+            .aspect_ratio(4.0 / 3.0)
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(if focused {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .overflow_hidden()
+            .bg(rgb(0x000000))
+            .cursor_pointer()
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.toggle_spotlight(tile_id.clone(), cx);
+            }))
+            .child(content)
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .px_2()
+                    .py_1()
+                    .bg(rgba(0x000000a6))
+                    .child(label_row),
+            )
+            .into_any_element()
+    }
+
+    fn render_chat(
+        &self,
+        snapshot: &CallSnapshot,
+        connected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let self_id = snapshot
+            .room
+            .self_participant
+            .as_ref()
+            .map(|participant| participant.user_id.clone());
+        let messages: Vec<AnyElement> = snapshot
+            .room
+            .chat
+            .iter()
+            .map(|message| {
+                let mine = self_id.as_deref() == Some(message.from_user_id.as_str());
+                let sender = if mine {
+                    "You".to_string()
+                } else {
+                    message.from_email.clone()
                 };
-                v_flex()
-                    .w(px(360.0))
+                let header = h_flex()
+                    .items_center()
                     .gap_2()
-                    .child(viewport)
-                    .child(div().text_xs().text_color(muted).child(email.clone()))
+                    .child(div().text_xs().text_color(muted).child(sender))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(format_chat_time(&message.sent_at)),
+                    );
+                let bubble = div()
+                    .max_w(px(520.0))
+                    .whitespace_normal()
+                    .rounded(cx.theme().radius)
+                    .px_3()
+                    .py_2()
+                    .text_sm()
+                    .when(mine, |this| {
+                        this.bg(cx.theme().accent)
+                            .text_color(cx.theme().accent_foreground)
+                    })
+                    .when(!mine, |this| {
+                        this.bg(cx.theme().background)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .text_color(cx.theme().foreground)
+                    })
+                    .child(message.text.clone());
+                v_flex()
+                    .w_full()
+                    .gap_1()
+                    .when(mine, |this| this.items_end())
+                    .when(!mine, |this| this.items_start())
+                    .child(header)
+                    .child(bubble)
                     .into_any_element()
             })
             .collect();
 
+        let input_empty = self.chat_input.read(cx).value().trim().is_empty();
+        let can_send = connected && !input_empty;
+
         v_flex()
             .w_full()
             .gap_3()
+            .p_4()
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().muted)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Icon::new(IconName::MessageSquare)
+                            .with_size(px(16.0))
+                            .text_color(muted),
+                    )
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Chat")),
+            )
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Remote video"),
+                    .text_xs()
+                    .text_color(muted)
+                    .child("Messages are kept in room memory and disappear when the room closes."),
             )
-            .child(h_flex().w_full().flex_wrap().gap_3().children(tiles))
+            .child(
+                div()
+                    .id("call-chat-messages")
+                    .w_full()
+                    .h(px(260.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.chat_scroll)
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
+                    .p_3()
+                    .when(messages.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .text_sm()
+                                .text_color(muted)
+                                .child("No messages yet. Say hello."),
+                        )
+                    })
+                    .when(!messages.is_empty(), |this| {
+                        this.child(v_flex().w_full().gap_3().children(messages))
+                    }),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_2()
+                    .child(Input::new(&self.chat_input).flex_1().disabled(!connected))
+                    .child(
+                        Button::new("call-chat-send")
+                            .primary()
+                            .icon(IconName::Send)
+                            .label("Send")
+                            .disabled(!can_send)
+                            .on_click(cx.listener(|view, _, window, cx| view.send_chat(window, cx))),
+                    ),
+            )
+            .when_some(self.chat_error.clone(), |this, error| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(format!("Chat error: {error}")),
+                )
+            })
             .into_any_element()
     }
 }
@@ -954,6 +1251,50 @@ impl Render for CallView {
             || !matches!(call_snapshot.room.connection, ConnectionState::Idle)
             || call_snapshot.room.closed_reason.is_some();
 
+        if let Some(CallTileId::Remote(user_id)) = &self.focused_tile {
+            let self_id = call_snapshot
+                .room
+                .self_participant
+                .as_ref()
+                .map(|participant| participant.user_id.as_str());
+            let present = call_snapshot
+                .room
+                .participants
+                .iter()
+                .any(|participant| participant.user_id == *user_id)
+                || call_snapshot.peers.contains_key(user_id);
+            if self_id == Some(user_id.as_str()) || !present {
+                self.focused_tile = None;
+            }
+        }
+
+        let chat_len = call_snapshot.room.chat.len();
+        if chat_len != self.last_chat_len {
+            self.last_chat_len = chat_len;
+            if chat_len > 0 {
+                self.chat_scroll.scroll_to_bottom();
+            }
+        }
+
+        let stage = self.render_stage(
+            &call_snapshot,
+            &remote_previews,
+            preview,
+            &state,
+            devices.is_empty(),
+            loading_devices,
+            mic_state,
+            mic_muted,
+            cx,
+        );
+        let chat_panel = call_active.then(|| {
+            self.render_chat(
+                &call_snapshot,
+                matches!(call_snapshot.room.connection, ConnectionState::Connected),
+                cx,
+            )
+        });
+
         let error_message = self
             .join_error
             .clone()
@@ -996,6 +1337,8 @@ impl Render for CallView {
                                     .child("Local camera preview and CallRoom video calls."),
                             ),
                     )
+                    .child(stage)
+                    .when_some(chat_panel, |this, panel| this.child(panel))
                     .child(
                         v_flex()
                             .w_full()
@@ -1095,14 +1438,6 @@ impl Render for CallView {
                                 cx,
                             )),
                     )
-                    .child(self.render_preview(
-                        preview,
-                        &state,
-                        devices.is_empty(),
-                        loading_devices,
-                        cx,
-                    ))
-                    .child(self.render_remote_videos(&call_snapshot, &remote_previews, cx))
                     .when_some(status_line, |this, line| {
                         this.child(
                             div()

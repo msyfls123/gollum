@@ -38,7 +38,7 @@ use tokio::task::JoinHandle;
 use crate::error::RoomError;
 use crate::http::RoomHttpClient;
 use crate::model::{ConnectionState, RoomEvent, RoomSnapshot};
-use crate::session::{RoomSession, RoomSessionConfig};
+use crate::session::{RoomSession, RoomSessionConfig, validate_chat_text};
 
 /// Default STUN server used when TURN credentials are unavailable.
 pub const DEFAULT_STUN_URLS: &[&str] = &["stun:stun.l.google.com:19302"];
@@ -202,6 +202,9 @@ enum CallCommand {
         password: Option<String>,
     },
     Leave,
+    SendChat {
+        text: String,
+    },
     SetLocalVideo(bool),
     SetLocalAudio(bool),
     SetMicrophoneMuted(bool),
@@ -381,6 +384,16 @@ impl CallMediaSession {
     pub fn leave(&self) -> Result<(), RoomError> {
         self.commands
             .send(CallCommand::Leave)
+            .map_err(|_| RoomError::Closed)
+    }
+
+    /// Sends a chat message to the current room. The message is trimmed and must
+    /// be 1..=2000 characters; validation errors are returned synchronously.
+    pub fn send_chat(&self, text: impl Into<String>) -> Result<(), RoomError> {
+        let text = text.into();
+        let text = validate_chat_text(&text)?;
+        self.commands
+            .send(CallCommand::SendChat { text })
             .map_err(|_| RoomError::Closed)
     }
 
@@ -640,6 +653,11 @@ impl MediaActor {
                             self.handle_join(room_id, password).await;
                         }
                         Some(CallCommand::Leave) => self.handle_leave_command().await,
+                        Some(CallCommand::SendChat { text }) => {
+                            if let Err(error) = self.room.send_chat(text).await {
+                                self.emit(CallEvent::Room(RoomEvent::Error(error)));
+                            }
+                        }
                         Some(CallCommand::SetLocalVideo(enabled)) => {
                             self.handle_set_local_video(enabled).await;
                         }

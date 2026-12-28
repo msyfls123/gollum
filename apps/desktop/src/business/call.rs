@@ -375,6 +375,15 @@ impl CallService {
         }
     }
 
+    /// Sends a chat message in the active call. Chat errors are non-fatal and
+    /// returned to the caller so the view can show them without ending the call.
+    pub fn send_chat(&mut self, text: impl Into<String>) -> Result<(), String> {
+        let Some(session) = &self.session else {
+            return Err("Join a room before sending chat messages.".to_string());
+        };
+        session.send_chat(text).map_err(|error| error.to_string())
+    }
+
     /// Leaves the active call and releases the camera/encoder/session resources.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = self.session.take() {

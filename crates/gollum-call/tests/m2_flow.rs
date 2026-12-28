@@ -12,7 +12,7 @@ use futures_util::{SinkExt, StreamExt};
 use gollum_auth::auth::{SESSION_COOKIE_NAME, SessionCookie};
 use gollum_call::{
     CallMediaConfig, CallMediaSession, ConnectionState, ReconnectPolicy, RoomClientConfig,
-    RoomSessionConfig,
+    RoomError, RoomSessionConfig,
 };
 use gollum_media::codec::{OpusAudioDecoder, OpusAudioEncoder, Vp8Encoder};
 use gollum_media::core::{
@@ -1655,5 +1655,54 @@ async fn enabling_audio_after_join_renegotiates_and_sends_audio() {
     browser_ice_task.abort();
     writer_task.abort();
     browser.lock().await.close().await;
+    session.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn media_session_sends_and_receives_chat() {
+    let mut http = FakeHttpServer::start(vec![FakeResponse::json(
+        200,
+        &fixture_text("join-response.json"),
+    )]);
+    let mut ws = FakeWsServer::start().await;
+    let (session, mut connection) = join_media_session(&mut http, &mut ws, false).await;
+
+    connection.send_json(fixture_json("room-state.json")).await;
+    wait_call_snapshot(&session, |snapshot| {
+        snapshot.room.connection == ConnectionState::Connected
+    })
+    .await;
+
+    assert!(
+        matches!(session.send_chat("   "), Err(RoomError::InvalidInput(_))),
+        "blank chat messages must be rejected"
+    );
+    assert!(
+        matches!(
+            session.send_chat("x".repeat(2001)),
+            Err(RoomError::InvalidInput(_))
+        ),
+        "oversized chat messages must be rejected"
+    );
+
+    let (mut sink, mut stream) = connection.socket.split();
+    session.send_chat("  hello  ").expect("send chat");
+
+    let sent = loop {
+        let message = next_client_message(&mut stream).await;
+        if message["type"] == "chat" {
+            break message;
+        }
+    };
+    assert_eq!(sent, json!({ "type": "chat", "text": "hello" }));
+
+    sink.send(Message::text(fixture_text("chat-server.json")))
+        .await
+        .expect("send server chat");
+
+    let snapshot = wait_call_snapshot(&session, |snapshot| snapshot.room.chat.len() == 1).await;
+    assert_eq!(snapshot.room.chat[0].from_email, "alice@example.com");
+    assert_eq!(snapshot.room.chat[0].text, "大家好");
+
     session.shutdown().await;
 }

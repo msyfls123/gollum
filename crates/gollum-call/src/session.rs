@@ -208,7 +208,7 @@ impl RoomSession {
     }
 }
 
-fn validate_chat_text(text: &str) -> Result<String, RoomError> {
+pub(crate) fn validate_chat_text(text: &str) -> Result<String, RoomError> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err(RoomError::InvalidInput(

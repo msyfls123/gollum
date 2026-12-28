@@ -1,6 +1,6 @@
 # 媒体与视频通话设计（Media / CallRoom）
 
-> 状态：M0–M4 已实现。M0 包含 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom HTTP/WS + `RoomSession` 信令（含假 HTTP/WS 集成测试）；M1 包含 `gollum-media` 的帧类型、preview 管线、Nokhwa 摄像头采集与桌面端 `CallView` 本地预览；M2 实现 VP8 单向视频（Rust → Browser）；M3 实现远端 VP8 接收/解码与渲染；M4 实现 Opus 音频双向传输、麦克风采集/静音、远端混音播放与音频优先带宽策略。M5 及之后的里程碑仍为规划中；后续实现时按本方案逐步落地，并同步更新 `docs/crate-architecture.md` 与 `AGENTS.md`。
+> 状态：M0–M4 已实现，M5 的多成员视频布局与房间聊天 UI 已实现。M0 包含 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom HTTP/WS + `RoomSession` 信令（含假 HTTP/WS 集成测试）；M1 包含 `gollum-media` 的帧类型、preview 管线、Nokhwa 摄像头采集与桌面端 `CallView` 本地预览；M2 实现 VP8 单向视频（Rust → Browser）；M3 实现远端 VP8 接收/解码与渲染；M4 实现 Opus 音频双向传输、麦克风采集/静音、远端混音播放与音频优先带宽策略；M5 已实现多人视频网格/spotlight 与房间聊天（`CallMediaSession::send_chat` + `CallView`）。M5 其余部分（房间列表/创建、管理员 UI、quality-policy 强制分辨率/自适应、重连 UI、lobby）及 M6 仍为规划中；后续实现时按本方案逐步落地，并同步更新 `docs/crate-architecture.md` 与 `AGENTS.md`。
 
 ## 1. 目标与范围
 
@@ -640,6 +640,7 @@ stateDiagram-v2
 - M2 实际 `CallView`：保留本地相机预览与设备控制，新增房间 ID / masked 密码 `Input`、`Relay only` `Switch`、`Join room` / `Leave call` `Button`、连接状态/relay 状态/成员列表与每 Peer 调试统计面板（连接/ICE/signaling 状态、selected candidate pair、RTT、bytes、frames/fps、remote packets）。仅当相机处于采集状态时带本地视频加入，否则以 video receive-only 加入；加入/离开时使用当前窗口账号 cookie。Lobby 房间列表、创建房间、聊天、管理员与质量策略 UI 仍在后续里程碑。
 - M3 实际 `CallView`：在本地预览下方增加远端成员视频 tile 列表（4:3、固定宽度）；有解码帧时用 `img` 绘制，无画面时按 `media-state`/等待状态显示 `default_avatar` 与英文提示 `Camera off` / `Waiting for video...`。加入房间成功后不再清空 Room ID 输入框（密码仍清空），便于 leave/rejoin 测试。
 - M4 实际 `CallView`：新增 `Microphone` 控制区（`Start microphone` / `Stop microphone` / `Retry microphone` / `Starting...`、`Mute microphone` `Switch`、`Microphone level: XX%` 与 `Remote audio: XX%` 电平显示，麦克风/播放错误以英文提示）；`CallView` 观察共享 `AudioService` 并把采集状态与静音状态同步到 `CallService::set_local_audio` / `set_microphone_muted`；`CallSnapshot.video_degraded` 为真时显示英文提示 “Video quality is reduced to keep audio reliable under limited bandwidth.”；切换路由或释放视图时 `AudioService::release` 停止麦克风与播放。
+- M5 实际 `CallView`（多人布局 + 聊天）：将本地 tile 与远端成员 tile 合并为参与者 gallery（统一 4:3、黑底、`ObjectFit::Contain`，底部半透明标签显示 `You` / email 及摄像头/麦克风关闭图标，无画面时显示头像或英文占位文案）；1 人时单列完整展示，2 人并排 2 列，3/4 人使用 2 列 grid。点击任意 tile 进入 spotlight：左侧 `flex_1` 放大该 tile，右侧固定 150px 竖排其余紧凑 tile；点击放大中的 tile 或点击右侧其他 tile 切换/恢复。聊天面板仅在通话进行中显示：消息来自 `CallSnapshot.room.chat`，自己消息右对齐（`You` + 英文 `Chat` 面板），消息列表固定高度可滚动并在新消息到来时自动滚到底部，输入框 + `Send` 按钮（Enter 发送，成功后清空输入，仅 `Connected` 时可发送），聊天校验/发送错误通过视图内 `chat_error` 英文提示展示，不设置通话错误、不退出连接。
 
 ### 7.4 UI 状态与交互
 
@@ -666,12 +667,12 @@ M2 实际在 GPUI 侧暴露 `CallSnapshot { room: RoomSnapshot, peers: BTreeMap<
 
 界面要点：
 
-- 视频网格：按成员展示 4:3 视频框；远端画面 `contain` 居中留黑；无画面时显示头像 + email；本地预览可单独标记“You”。
+- 视频网格：按成员展示 4:3 视频框；远端画面 `contain` 居中留黑；无画面时显示头像 + email；本地预览可单独标记“You”。M5 实际：本地 tile 与远端 tile 统一进入 gallery，2 人并排、3/4 人 2 列 grid；点击 tile 进入 spotlight（左侧放大、右侧竖排其余 tile），再次点击恢复网格。
 - 本地/远端音量条可复用 5 级圆角矩形样式（参考 Web `VolumeMeter`），默认淡灰、达到级别绿色；本地预览默认静音。
 - 顶部/侧边展示房间状态（Connecting/Reconnecting/Connected）、房间名、人数上限；错误和提示用英文。
 - 控制条：摄像头开关、麦克风开关、离开房间；离开需要确认或明确按钮语义；摄像头/麦克风不可用时给出提示但不阻止留在房间。
 - 成员列表：在线状态、管理员徽章、摄像头/麦克风状态、管理员可转移管理员/关闭房间；操作失败显示错误。
-- 聊天面板：输入框、发送按钮、消息列表（纯文本、去重、保留最近 200 条）、可滚动；聊天错误不退出连接。
+- 聊天面板：输入框、发送按钮、消息列表（纯文本、去重、保留最近 200 条）、可滚动；聊天错误不退出连接。M5 实际：仅通话进行中显示；自己消息右对齐，显示发送者邮箱与 UTC `HH:MM` 时间，消息列表自动滚动到底部，Enter 或 `Send` 发送，错误以 `Chat error: ...` 单独展示。
 - 密码门/加入错误：401/404/409/403 映射到英文提示；密码输入不持久化。
 - 调试面板（已确认支持）：展示 Peer 连接状态、ICE candidate pair、RTT、FPS、码率、丢包、重连事件，并提供 relay-only 配置开关；默认隐藏/不参与主渲染循环，可从调试入口或设置中打开。
 - 复用 `default_avatar`/`avatar_for` 展示成员头像；头像只依赖既有身份信息，不引入网络头像请求。
@@ -768,6 +769,8 @@ M2 实际在 GPUI 侧暴露 `CallSnapshot { room: RoomSnapshot, peers: BTreeMap<
 
 ### Phase M5 — 多成员、TURN 质量策略与重连（对应 Web R3）
 
+> 实现状态（部分完成）：多成员视频布局与房间聊天 UI 已实现。`gollum-call` 新增 `CallMediaSession::send_chat` / `CallCommand::SendChat`（复用 `validate_chat_text` 同步校验，actor 转发到 `RoomSession::send_chat`，错误通过 `CallEvent::Room(RoomEvent::Error)` 上报）；`CallService::send_chat` 转发非致命聊天错误；`CallView` 合并本地/远端 tile 为 4:3 黑底 `Contain` 的参与者网格（2 人并排，3/4 人 2 列 grid），支持点击 tile spotlight（左侧放大 + 右侧竖排其余 tile，再次点击恢复网格），并新增聊天面板（消息列表、发送者/时间、自己消息右对齐、输入框 + `Send` 按钮、Enter 发送、`chat_error` 独立展示）。自动化测试：`gollum-call/tests/m2_flow.rs::media_session_sends_and_receives_chat` 验证空/超长消息校验、WS `chat` 帧发送与 `room.chat` 快照更新。PeerMap 多 Peer 复用与 relay 聚合已有基础，但 quality-policy 强制分辨率/自适应、TURN `expiresAt` 提前刷新、重连 UI、房间列表/创建、管理员 UI 与 lobby 仍未实现。
+
 - PeerMap 支持最多 3 个并发 Peer，编码帧复用到多个 sender；
 - relay-state 聚合、quality-policy 强制 480p/自适应 720p–480p、sender `maxBitrate`；
 - WS 指数退避重连、15 秒宽限期的服务端语义、`restartIce()`、关闭码处理；
@@ -806,7 +809,7 @@ Nokhwa -> VideoFrame -> VP8 encoder
 
 - **协议契约**：以 CallRoom v1 schema/fixtures 为输入，验证 `protocol` 模块的 serde 序列化/反序列化、`self` 关键字映射、可选字段、未知 type 容错、2000 字符/32KB 边界。
 - **状态机**：`RoomSession` 的 join/leave/reconnect/close code、房间关闭、管理员变化、`room-state` 清理；使用可控时间和假 WS 流。
-- **Peer 协商**：offer/answer 发起规则、polite/glare、candidate 排队与上限、ICE restart、Peer 清理；以 mock/SDP 事件驱动单元测试。M2 已覆盖：`gollum-media` `webrtc::peer::tests::loopback_peers_negotiate_and_send_vp8_rtp`（offerer 带 video+recvonly audio，answerer 在 `set_remote_offer` 后添加 track，VP8 RTP 送达）、`gollum-call` `media::tests`（polite 规则、glare 动作、candidate 上限 50、relay 聚合、ICE restart 触发、分辨率码率、sample duration）与 `tests/m2_flow.rs`（假 HTTP/WS 驱动 `CallMediaSession`：Rust 作为 offerer 响应 `participant-joined`、Rust 作为 answerer 响应浏览器 offer、VP8 帧经 loopback WebRTC 送达对端、TURN 失败回退默认 STUN 与请求顺序）。M3 新增：`gollum-media` `codec::vp8_decode` 单元测试、`webrtc::vp8_rtp` 组帧/缺包测试、loopback 解码断言；`gollum-call` `m2_flow.rs::browser_video_is_decoded_and_cleared_when_participant_leaves` 验证浏览器 VP8 帧解码为 64x64 BGRA 并在 `participant-left` 后清除。M4 新增：`gollum-media` `codec::opus` 编解码/PLC/校验测试、`audio::mixer` jitter buffer 混音与缺包隐藏测试、`webrtc::peer::tests::loopback_peers_exchange_opus_audio`（loopback 两端互发 Opus RTP 并解码）；`gollum-call` `media::tests` 的音频优先策略测试（拥塞降级→暂停→恢复、无音频不降级、loss/RTT/可用码率判定）与 `m2_flow.rs`（`rust_audio_is_sent_to_browser_answerer`、`browser_audio_is_decoded_to_remote_audio_stream`）。
+- **Peer 协商**：offer/answer 发起规则、polite/glare、candidate 排队与上限、ICE restart、Peer 清理；以 mock/SDP 事件驱动单元测试。M2 已覆盖：`gollum-media` `webrtc::peer::tests::loopback_peers_negotiate_and_send_vp8_rtp`（offerer 带 video+recvonly audio，answerer 在 `set_remote_offer` 后添加 track，VP8 RTP 送达）、`gollum-call` `media::tests`（polite 规则、glare 动作、candidate 上限 50、relay 聚合、ICE restart 触发、分辨率码率、sample duration）与 `tests/m2_flow.rs`（假 HTTP/WS 驱动 `CallMediaSession`：Rust 作为 offerer 响应 `participant-joined`、Rust 作为 answerer 响应浏览器 offer、VP8 帧经 loopback WebRTC 送达对端、TURN 失败回退默认 STUN 与请求顺序）。M3 新增：`gollum-media` `codec::vp8_decode` 单元测试、`webrtc::vp8_rtp` 组帧/缺包测试、loopback 解码断言；`gollum-call` `m2_flow.rs::browser_video_is_decoded_and_cleared_when_participant_leaves` 验证浏览器 VP8 帧解码为 64x64 BGRA 并在 `participant-left` 后清除。M4 新增：`gollum-media` `codec::opus` 编解码/PLC/校验测试、`audio::mixer` jitter buffer 混音与缺包隐藏测试、`webrtc::peer::tests::loopback_peers_exchange_opus_audio`（loopback 两端互发 Opus RTP 并解码）；`gollum-call` `media::tests` 的音频优先策略测试（拥塞降级→暂停→恢复、无音频不降级、loss/RTT/可用码率判定）与 `m2_flow.rs`（`rust_audio_is_sent_to_browser_answerer`、`browser_audio_is_decoded_to_remote_audio_stream`）。M5 新增：`gollum-call` `m2_flow.rs::media_session_sends_and_receives_chat` 验证 `CallMediaSession::send_chat` 的空白/超长消息校验、WS `{"type":"chat"}` 发送与服务端聊天消息写入快照。
 - **管线**：preview latest-frame 覆盖、encoder 有界队列非阻塞/丢帧、音频独立队列（`AudioFrameSink` 无界通道与 `tokio::sync::broadcast` 麦克风帧流）、采集 stop/join。
 - **质量策略**：relay 阈值（2/3/4 人）、forced 480p、自适应降级/恢复计数、sender 码率设置。
 - **HTTP/WS 集成**：使用本地假 HTTP + WebSocket 服务器（仿照现有 auth/location 测试）验证 join 错误、Cookie/Origin/Authorization 注入、消息转发、关闭码、重连退避；测试绝不访问真实 `dashboard.ebichu.cc`。
