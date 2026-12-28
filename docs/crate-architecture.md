@@ -1,6 +1,6 @@
 # Gollum crate 拆分建议
 
-> 当前进度：已完成 Workspace 化（阶段 1）和 `gollum-core` / `gollum-storage` / `gollum-auth` / `gollum-location` 提取（阶段 2、3）；已完成 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom M0（协议 DTO、HTTP/WS 客户端与 `RoomSession` 信令），`gollum-media` 的媒体 M1（帧类型、preview 管线、Nokhwa 摄像头采集与本地预览），CallRoom M2–M5（纯 Rust VP8/Opus 编解码、`gollum-media::webrtc` 适配、`gollum-call` `CallMediaSession` 信令/媒体会话、多人视频布局与聊天、Lobby/房间创建、管理员操作、质量策略与 TURN 刷新，以及桌面 `CallService`/`CallView`）。`gollum-p2p`、`gollum-transfer` 尚未实现，不在代码库中预创建空 crate。
+> 当前进度：已完成 Workspace 化（阶段 1）和 `gollum-core` / `gollum-storage` / `gollum-auth` / `gollum-location` 提取（阶段 2、3）；已完成 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom M0（协议 DTO、HTTP/WS 客户端与 `RoomSession` 信令），`gollum-media` 的媒体 M1（帧类型、preview 管线、Nokhwa 摄像头采集与本地预览），CallRoom M2–M6（纯 Rust VP8/Opus 编解码、`gollum-media::webrtc` 适配、`gollum-call` `CallMediaSession` 信令/媒体会话、多人视频布局与聊天、Lobby/房间创建、管理员操作、质量策略与 TURN 刷新、多账号单活动通话阻断与调试面板开关，以及桌面 `CallService`/`CallView`）。`gollum-p2p`、`gollum-transfer` 尚未实现，不在代码库中预创建空 crate。
 
 ## 目标
 

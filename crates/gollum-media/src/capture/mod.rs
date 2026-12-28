@@ -60,7 +60,7 @@ pub enum CaptureError {
     NoDevice,
     #[error("The selected camera is not available. Refresh the camera list and try again.")]
     SelectedDeviceUnavailable,
-    #[error("Camera access was denied. Allow camera access in System Settings and try again.")]
+    #[error("Camera access was denied. Allow camera access in your system privacy settings and try again.")]
     PermissionDenied,
     #[error("Camera access is restricted on this device.")]
     PermissionRestricted,

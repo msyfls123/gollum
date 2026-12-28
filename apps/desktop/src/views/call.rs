@@ -14,6 +14,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
+    popover::Popover,
     radio::{Radio, RadioGroup},
     spinner::Spinner,
     switch::Switch,
@@ -27,13 +28,65 @@ use gollum_call::gollum_room_protocol::{
 use gollum_call::{CallSnapshot, ConnectionState, PeerCallSnapshot};
 
 use crate::audio::{AudioService, MicrophoneState};
-use crate::call::CallServiceEvent;
+use crate::call::{CallAccount, CallServiceEvent};
 use crate::controller;
 use crate::elements::default_avatar;
-use crate::media::{MediaService, MediaState};
+use crate::media::{CameraDeviceInfo, MediaService, MediaState};
 
 /// Minimum window width at which the chat panel moves beside the video area.
 const SIDE_CHAT_MIN_WIDTH: f32 = 1180.0;
+const VOLUME_METER_BARS: usize = 5;
+/// Speech RMS is typically around 0.05-0.2; boost it so normal speech
+/// reaches the top bar instead of only lighting the first one.
+const VOLUME_METER_GAIN: f32 = 10.0;
+
+fn volume_meter_level(level: f32) -> usize {
+    if !level.is_finite() || level <= 0.0 {
+        return 0;
+    }
+    let normalized = (level * VOLUME_METER_GAIN).clamp(0.0, 1.0);
+    ((normalized * VOLUME_METER_BARS as f32).ceil() as usize)
+        .clamp(1, VOLUME_METER_BARS)
+}
+
+fn render_volume_meter(level: f32, muted: bool) -> AnyElement {
+    let lit = if muted { 0 } else { volume_meter_level(level) };
+    let inactive = rgba(0x6b728066);
+    let active = rgb(0x22c55e);
+    let bar_heights = [6.0_f32, 10.0, 14.0, 18.0, 22.0];
+    h_flex()
+        .items_end()
+        .gap_1()
+        .children(bar_heights.iter().enumerate().map(|(index, height)| {
+            div()
+                .w(px(6.0))
+                .h(px(*height))
+                .rounded(px(3.0))
+                .bg(if index < lit { active } else { inactive })
+        }))
+        .into_any_element()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LobbyForm {
+    Create,
+    Join,
+}
+
+struct LocalMediaViewState {
+    devices: Vec<CameraDeviceInfo>,
+    selected: Option<String>,
+    state: MediaState,
+    loading_devices: bool,
+    devices_error: Option<String>,
+    capture_error: Option<String>,
+    mic_state: MicrophoneState,
+    mic_muted: bool,
+    mic_volume: f32,
+    remote_volume: f32,
+    mic_error: Option<String>,
+    playback_error: Option<String>,
+}
 
 fn connection_label(state: ConnectionState) -> &'static str {
     match state {
@@ -182,6 +235,8 @@ pub struct CallView {
     create_name_input: Entity<InputState>,
     create_password_input: Entity<InputState>,
     create_max_participants: u32,
+    account: Option<CallAccount>,
+    open_lobby_form: Option<LobbyForm>,
     join_error: Option<String>,
     chat_error: Option<String>,
     action_error: Option<String>,
@@ -200,6 +255,10 @@ impl CallView {
         let media = controller::media_service(cx);
         let audio = controller::audio_service(cx);
         let call = controller::call_service(cx);
+        let account = controller::account_for_window(cx, window).map(|account| CallAccount {
+            id: account.id().to_string(),
+            email: account.email().to_string(),
+        });
         let room_input = cx.new(|cx| InputState::new(window, cx).placeholder("Room ID"));
         let password_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -220,7 +279,9 @@ impl CallView {
         let service_subscription = media.as_ref().map(|media| {
             cx.observe(media, |this: &mut Self, media, cx| {
                 let active = media.read(cx).is_capture_active();
-                if let Some(call) = this.call.clone() {
+                if !this.is_blocked(cx)
+                    && let Some(call) = this.call.clone()
+                {
                     call.update(cx, |service, cx| service.set_local_video(active, cx));
                 }
                 cx.notify();
@@ -232,7 +293,9 @@ impl CallView {
                     let service = audio.read(cx);
                     (service.is_capture_active(), service.is_muted())
                 };
-                if let Some(call) = this.call.clone() {
+                if !this.is_blocked(cx)
+                    && let Some(call) = this.call.clone()
+                {
                     call.update(cx, |service, cx| {
                         service.set_local_audio(active, cx);
                         service.set_microphone_muted(muted, cx);
@@ -298,7 +361,14 @@ impl CallView {
                 &call,
                 window,
                 |this: &mut Self, _, event: &CallServiceEvent, window, cx| match event {
-                    CallServiceEvent::RoomCreated { room_id, password } => {
+                    CallServiceEvent::RoomCreated {
+                        account_id,
+                        room_id,
+                        password,
+                    } => {
+                        if this.account_id() != Some(account_id.as_str()) {
+                            return;
+                        }
                         this.create_name_input.update(cx, |input, cx| {
                             input.set_value("", window, cx);
                         });
@@ -318,6 +388,9 @@ impl CallView {
             ));
         }
         let release_subscription = Some(cx.on_release(|view: &mut Self, cx: &mut App| {
+            if view.is_blocked(cx) {
+                return;
+            }
             if let Some(media) = view.media.clone() {
                 media.update(cx, |service, cx| service.release_preview(cx));
             }
@@ -347,6 +420,8 @@ impl CallView {
             create_name_input,
             create_password_input,
             create_max_participants: 4,
+            account,
+            open_lobby_form: None,
             join_error: None,
             chat_error: None,
             action_error: None,
@@ -361,49 +436,83 @@ impl CallView {
         }
     }
 
+    fn account_id(&self) -> Option<&str> {
+        self.account.as_ref().map(|account| account.id.as_str())
+    }
+
+    fn is_blocked(&self, cx: &App) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|call| call.read(cx).is_blocked_for(self.account_id()))
+    }
+
     fn start_camera(&mut self, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         if let Some(media) = &self.media {
             media.update(cx, |service, cx| service.start_camera(cx));
         }
     }
 
     fn stop_camera(&mut self, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         if let Some(media) = &self.media {
             media.update(cx, |service, cx| service.stop_camera(cx));
         }
     }
 
     fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         if let Some(media) = &self.media {
             media.update(cx, |service, cx| service.refresh_devices(cx));
         }
     }
 
     fn start_microphone(&mut self, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         if let Some(audio) = &self.audio {
             audio.update(cx, |service, cx| service.start_microphone(cx));
         }
     }
 
     fn stop_microphone(&mut self, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         if let Some(audio) = &self.audio {
             audio.update(cx, |service, cx| service.stop_microphone(cx));
         }
     }
 
     fn set_microphone_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         if let Some(audio) = &self.audio {
             audio.update(cx, |service, cx| service.set_muted(muted, cx));
         }
     }
 
     fn select_device(&mut self, device_id: String, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         if let Some(media) = &self.media {
             media.update(cx, |service, cx| service.select_device(device_id, cx));
         }
     }
 
     fn join_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         let Some(call) = self.call.clone() else {
             self.join_error = Some("Call service is unavailable.".to_string());
             cx.notify();
@@ -412,11 +521,13 @@ impl CallView {
         let room_id = self.room_input.read(cx).value().trim().to_string();
         let password = self.password_input.read(cx).value().to_string();
         let cookie = controller::account_cookie_for_window(cx, window);
+        let account = self.account.clone();
         let result = call.update(cx, |service, cx| {
-            service.join(room_id, Some(password), cookie, cx)
+            service.join(room_id, Some(password), account, cookie, cx)
         });
         match result {
             Ok(()) => {
+                self.open_lobby_form = None;
                 self.join_error = None;
                 self.chat_error = None;
                 self.action_error = None;
@@ -427,6 +538,7 @@ impl CallView {
                 cx.notify();
             }
             Err(message) => {
+                self.open_lobby_form = Some(LobbyForm::Join);
                 self.join_error = Some(message);
                 cx.notify();
             }
@@ -434,9 +546,13 @@ impl CallView {
     }
 
     fn leave_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         if let Some(call) = self.call.clone() {
             call.update(cx, |service, cx| service.leave(cx));
         }
+        self.open_lobby_form = None;
         self.join_error = None;
         self.chat_error = None;
         self.action_error = None;
@@ -459,6 +575,9 @@ impl CallView {
     }
 
     fn create_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         let Some(call) = self.call.clone() else {
             return;
         };
@@ -466,8 +585,9 @@ impl CallView {
         let password = self.create_password_input.read(cx).value().to_string();
         let max_participants = self.create_max_participants;
         let cookie = controller::account_cookie_for_window(cx, window);
+        let account = self.account.clone();
         let result = call.update(cx, |service, cx| {
-            service.create_room(name, max_participants, Some(password), cookie, cx)
+            service.create_room(name, max_participants, Some(password), account, cookie, cx)
         });
         if result.is_ok() {
             cx.notify();
@@ -480,11 +600,15 @@ impl CallView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_blocked(cx) {
+            return;
+        }
         self.room_input.update(cx, |input, cx| {
             input.set_value(room.id.clone(), window, cx);
         });
         if room.has_password {
             if self.password_input.read(cx).value().trim().is_empty() {
+                self.open_lobby_form = Some(LobbyForm::Join);
                 self.join_error = Some("Enter the room password, then click Join room.".to_string());
                 self.password_input
                     .update(cx, |input, cx| input.focus(window, cx));
@@ -499,6 +623,9 @@ impl CallView {
     }
 
     fn make_admin(&mut self, user_id: String, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         let Some(call) = self.call.clone() else {
             self.action_error = Some("Call service is unavailable.".to_string());
             cx.notify();
@@ -517,6 +644,9 @@ impl CallView {
     }
 
     fn confirm_close_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         let view = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let view = view.clone();
@@ -540,6 +670,9 @@ impl CallView {
     }
 
     fn close_room_now(&mut self, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         let Some(call) = self.call.clone() else {
             self.action_error = Some("Call service is unavailable.".to_string());
             cx.notify();
@@ -558,6 +691,9 @@ impl CallView {
     }
 
     fn send_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         let text = self.chat_input.read(cx).value().trim().to_string();
         if text.is_empty() {
             return;
@@ -592,9 +728,101 @@ impl CallView {
     }
 
     fn set_relay_only(&mut self, relay_only: bool, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
         if let Some(call) = self.call.clone() {
             call.update(cx, |service, cx| service.set_relay_only(relay_only, cx));
         }
+    }
+
+    fn toggle_lobby_form(&mut self, form: LobbyForm, cx: &mut Context<Self>) {
+        if self.is_blocked(cx) {
+            return;
+        }
+        self.open_lobby_form = if self.open_lobby_form == Some(form) {
+            None
+        } else {
+            Some(form)
+        };
+        if self.open_lobby_form == Some(LobbyForm::Join) {
+            self.join_error = None;
+        }
+        cx.notify();
+    }
+
+    fn render_blocked(&self, active_email: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        div()
+            .id("calls-page")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                v_flex()
+                    .w_full()
+                    .p_6()
+                    .gap_4()
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Calls"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(muted)
+                                    .child("Local camera preview and CallRoom video calls."),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_3()
+                            .p_5()
+                            .rounded(cx.theme().radius_lg)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().muted)
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        Icon::new(IconName::Info)
+                                            .with_size(px(18.0))
+                                            .text_color(muted),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child("Calls are active in another account"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(muted)
+                                    .child(
+                                        "Only one account can use calls at a time. Leave the active call in the other account window before starting or joining a call here.",
+                                    ),
+                            )
+                            .when_some(active_email.map(str::to_string), |this, email| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(format!("Active call account: {email}")),
+                                )
+                            }),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn render_lobby(
@@ -602,8 +830,13 @@ impl CallView {
         rooms: &[RoomSummary],
         loading: bool,
         rooms_error: Option<String>,
+        open_form: Option<LobbyForm>,
+        relay_only: bool,
         creating: bool,
         create_error: Option<String>,
+        join_error: Option<String>,
+        call_error: Option<String>,
+        closed_notice: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
@@ -665,9 +898,33 @@ impl CallView {
             })
             .collect();
 
-        let weak_view = cx.entity().downgrade();
-        let capacities = [("2", 2u32), ("3", 3u32), ("4", 4u32)];
-        let selected_capacity = (self.create_max_participants.clamp(2, 4) - 2) as usize;
+        let create_active = open_form == Some(LobbyForm::Create);
+        let join_active = open_form == Some(LobbyForm::Join);
+        let create_button = if create_active {
+            Button::new("call-lobby-create").primary().label("Create room")
+        } else {
+            Button::new("call-lobby-create")
+                .secondary()
+                .label("Create room")
+        }
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.toggle_lobby_form(LobbyForm::Create, cx);
+        }));
+        let join_button = if join_active {
+            Button::new("call-lobby-join").primary().label("Join room")
+        } else {
+            Button::new("call-lobby-join")
+                .secondary()
+                .label("Join room")
+        }
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.toggle_lobby_form(LobbyForm::Join, cx);
+        }));
+        let form_card = match open_form {
+            Some(LobbyForm::Create) => Some(self.render_create_room_form(creating, create_error, cx)),
+            Some(LobbyForm::Join) => Some(self.render_join_room_form(relay_only, join_error, cx)),
+            None => None,
+        };
 
         v_flex()
             .w_full()
@@ -677,6 +934,42 @@ impl CallView {
             .border_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().muted)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Lobby"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child("Join an active room or create a new one."),
+                            ),
+                    )
+                    .child(h_flex().items_center().gap_2().child(create_button).child(join_button)),
+            )
+            .when_some(closed_notice, |this, notice| {
+                this.child(div().text_xs().text_color(muted).child(notice))
+            })
+            .when_some(call_error, |this, message| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(message),
+                )
+            })
+            .when_some(form_card, |this, card| this.child(card))
             .child(
                 h_flex()
                     .w_full()
@@ -727,18 +1020,53 @@ impl CallView {
                     div()
                         .text_xs()
                         .text_color(muted)
-                        .child("No active rooms yet. Create one below."),
+                        .child("No active rooms yet. Use Create room to start one."),
                 )
             })
             .when(!rooms.is_empty(), |this| {
                 this.child(v_flex().w_full().gap_2().children(room_rows))
             })
-            .child(div().w_full().h(px(1.0)).bg(cx.theme().border))
+            .into_any_element()
+    }
+
+    fn render_create_room_form(
+        &self,
+        creating: bool,
+        create_error: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let weak_view = cx.entity().downgrade();
+        let capacities = [("2", 2u32), ("3", 3u32), ("4", 4u32)];
+        let selected_capacity = (self.create_max_participants.clamp(2, 4) - 2) as usize;
+
+        v_flex()
+            .w_full()
+            .gap_3()
+            .p_4()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
             .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Create a room"),
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Create a room"),
+                    )
+                    .child(
+                        Button::new("call-create-form-close")
+                            .ghost()
+                            .label("Close")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.toggle_lobby_form(LobbyForm::Create, cx);
+                            })),
+                    ),
             )
             .child(
                 h_flex()
@@ -818,6 +1146,81 @@ impl CallView {
             .into_any_element()
     }
 
+    fn render_join_room_form(
+        &self,
+        relay_only: bool,
+        join_error: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .w_full()
+            .gap_3()
+            .p_4()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Join a room"),
+                    )
+                    .child(
+                        Button::new("call-join-form-close")
+                            .ghost()
+                            .label("Close")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.toggle_lobby_form(LobbyForm::Join, cx);
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(Input::new(&self.room_input).w(px(240.0)))
+                    .child(Input::new(&self.password_input).w(px(220.0)))
+                    .child(
+                        Switch::new("call-relay-only")
+                            .checked(relay_only)
+                            .label("Relay only")
+                            .on_click(cx.listener(|view, checked: &bool, _, cx| {
+                                view.set_relay_only(*checked, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("call-join")
+                            .primary()
+                            .label("Join room")
+                            .on_click(cx.listener(|view, _, window, cx| view.join_call(window, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child("You can start the camera and microphone from your video tile after joining."),
+            )
+            .when_some(join_error, |this, message| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(message),
+                )
+            })
+            .into_any_element()
+    }
+
     fn render_camera_selector(
         &self,
         devices: &[crate::media::CameraDeviceInfo],
@@ -867,10 +1270,12 @@ impl CallView {
 
     fn render_capture_controls(
         &self,
-        devices: &[crate::media::CameraDeviceInfo],
+        devices: &[CameraDeviceInfo],
         selected: Option<&str>,
         state: &MediaState,
         loading_devices: bool,
+        capture_error: Option<&str>,
+        devices_error: Option<&str>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let is_running = matches!(state, MediaState::Running);
@@ -904,22 +1309,50 @@ impl CallView {
                 .on_click(cx.listener(|view, _, _, cx| view.start_camera(cx)))
         };
 
-        h_flex()
-            .w_full()
-            .flex_wrap()
-            .items_center()
-            .gap_3()
-            .child(self.render_camera_selector(devices, selected, !can_select, cx))
-            .child(camera_button)
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .w(px(300.0))
+            .gap_2()
             .child(
-                Button::new("call-camera-refresh")
-                    .ghost()
-                    .icon(IconName::RefreshCw)
-                    .label("Refresh")
-                    .loading(loading_devices)
-                    .disabled(loading_devices || is_starting || is_running)
-                    .on_click(cx.listener(|view, _, _, cx| view.refresh_devices(cx))),
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(self.render_camera_selector(devices, selected, !can_select, cx))
+                    .child(camera_button)
+                    .child(
+                        Button::new("call-camera-refresh")
+                            .ghost()
+                            .icon(IconName::RefreshCw)
+                            .label("Refresh")
+                            .loading(loading_devices)
+                            .disabled(loading_devices || is_starting || is_running)
+                            .on_click(cx.listener(|view, _, _, cx| view.refresh_devices(cx))),
+                    ),
             )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child("The preview stays on the latest frame, so a slow UI never accumulates old frames."),
+            )
+            .when_some(devices_error, |this, message| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(format!("Camera list error: {message}")),
+                )
+            })
+            .when_some(capture_error, |this, message| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(format!("Camera error: {message}")),
+                )
+            })
     }
 
     fn render_microphone_controls(
@@ -963,7 +1396,7 @@ impl CallView {
         let muted_color = cx.theme().muted_foreground;
 
         v_flex()
-            .w_full()
+            .w(px(300.0))
             .gap_2()
             .child(
                 h_flex()
@@ -980,12 +1413,25 @@ impl CallView {
                             .on_click(cx.listener(|view, checked: &bool, _, cx| {
                                 view.set_microphone_muted(*checked, cx);
                             })),
-                    )
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted_color)
-                            .child(format!("Microphone level: {:.0}%", volume * 100.0)),
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted_color)
+                                    .child("Microphone level"),
+                            )
+                            .child(render_volume_meter(volume, muted)),
                     )
                     .child(
                         div()
@@ -1012,75 +1458,95 @@ impl CallView {
             })
     }
 
-    fn render_call_controls(
+    fn render_local_media_bar(
         &self,
-        active: bool,
-        relay_only: bool,
-        connection: ConnectionState,
-        is_admin: bool,
+        media: &LocalMediaViewState,
+        compact: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let joining = matches!(connection, ConnectionState::Joining);
+    ) -> AnyElement {
+        let camera_running = matches!(media.state, MediaState::Running);
+        let camera_icon = if camera_running {
+            IconName::Camera
+        } else {
+            IconName::CameraOff
+        };
+        let camera_button = if compact {
+            Button::new("call-camera-popover-trigger")
+                .secondary()
+                .small()
+                .icon(camera_icon)
+        } else {
+            Button::new("call-camera-popover-trigger")
+                .secondary()
+                .small()
+                .icon(camera_icon)
+                .label("Camera")
+        };
+        let camera_popover = Popover::new("call-camera-popover")
+            .anchor(Anchor::TopLeft)
+            .arrow(true)
+            .trigger(camera_button)
+            .child(self.render_capture_controls(
+                media.devices.as_slice(),
+                media.selected.as_deref(),
+                &media.state,
+                media.loading_devices,
+                media.capture_error.as_deref(),
+                media.devices_error.as_deref(),
+                cx,
+            ));
+
+        let mic_running = matches!(media.mic_state, MicrophoneState::Running);
+        let mic_icon = if mic_running && !media.mic_muted {
+            IconName::Mic
+        } else {
+            IconName::MicOff
+        };
+        let mic_button = if compact {
+            Button::new("call-mic-popover-trigger")
+                .secondary()
+                .small()
+                .icon(mic_icon)
+        } else {
+            Button::new("call-mic-popover-trigger")
+                .secondary()
+                .small()
+                .icon(mic_icon)
+                .label("Microphone")
+        };
+        let mic_popover = Popover::new("call-mic-popover")
+            .anchor(Anchor::TopLeft)
+            .arrow(true)
+            .trigger(mic_button)
+            .child(self.render_microphone_controls(
+                media.mic_state,
+                media.mic_muted,
+                media.mic_volume,
+                media.remote_volume,
+                media.mic_error.clone(),
+                media.playback_error.clone(),
+                cx,
+            ));
 
         h_flex()
             .w_full()
-            .flex_wrap()
             .items_center()
-            .gap_3()
-            .child(
-                Input::new(&self.room_input)
-                    .w(px(220.0))
-                    .disabled(active || joining),
-            )
-            .child(
-                Input::new(&self.password_input)
-                    .w(px(200.0))
-                    .disabled(active || joining),
-            )
-            .child(
-                Switch::new("call-relay-only")
-                    .checked(relay_only)
-                    .label("Relay only")
-                    .disabled(active || joining)
-                    .on_click(cx.listener(|view, checked: &bool, _, cx| {
-                        view.set_relay_only(*checked, cx);
-                    })),
-            )
-            .when(!active, |this| {
-                this.child(
-                    Button::new("call-join")
-                        .primary()
-                        .label(if joining { "Joining..." } else { "Join room" })
-                        .loading(joining)
-                        .disabled(joining)
-                        .on_click(cx.listener(|view, _, window, cx| view.join_call(window, cx))),
-                )
-            })
-            .when(active, |this| {
-                this.child(
-                    Button::new("call-leave")
-                        .secondary()
-                        .label("Leave call")
-                        .on_click(cx.listener(|view, _, window, cx| view.leave_call(window, cx))),
-                )
-                .when(is_admin, |this| {
-                    this.child(
-                        Button::new("call-close-room")
-                            .danger()
-                            .label("Close room")
-                            .on_click(
-                                cx.listener(|view, _, window, cx| view.confirm_close_room(window, cx)),
-                            ),
-                    )
-                })
-            })
+            .justify_center()
+            .gap_2()
+            .child(camera_popover)
+            .child(mic_popover)
+            .into_any_element()
     }
 
-    fn render_call_status(
+    fn render_room_info(
         &self,
         snapshot: &CallSnapshot,
+        is_admin: bool,
+        capture_line: Option<String>,
+        action_error: Option<String>,
+        call_error: Option<String>,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let view = cx.entity().downgrade();
         let self_id = snapshot
@@ -1093,11 +1559,23 @@ impl CallView {
             .self_participant
             .as_ref()
             .is_some_and(|participant| participant.role == RoomRole::Admin);
-        let room_label = snapshot
-            .room
-            .room
-            .as_ref()
-            .map(|room| format!("Room: {} ({})", room.name, room.id));
+        let room = snapshot.room.room.as_ref();
+        let room_title = room
+            .map(|room| room.name.clone())
+            .unwrap_or_else(|| "Room".to_string());
+        let creator = room
+            .and_then(|room| room.creator_email.clone())
+            .or_else(|| room.map(|room| room.created_by.clone()));
+        let created = room.map(|room| format_utc_timestamp(&room.created_at));
+        let capacity = room.map(|room| {
+            let count = if snapshot.room.participants.is_empty() {
+                room.participant_count
+            } else {
+                snapshot.room.participants.len() as u32
+            };
+            format!("{count}/{}", room.max_participants)
+        });
+        let room_id = room.map(|room| room.id.clone());
         let reconnect_line = (snapshot.room.connection == ConnectionState::Reconnecting).then(|| {
             format!(
                 "Reconnecting to the room (attempt {})...",
@@ -1116,11 +1594,6 @@ impl CallView {
                 policy.max_participants,
                 snapshot.video_resolution_limit,
             )
-        });
-        let closed_line = snapshot.room.closed_reason.map(|reason| match reason {
-            CloseReason::AdminClosed => "The room was closed by the admin.".to_string(),
-            CloseReason::Empty => "The room was closed because everyone left.".to_string(),
-            CloseReason::Expired => "The room has expired.".to_string(),
         });
         let participant_rows: Vec<AnyElement> = snapshot
             .room
@@ -1163,41 +1636,48 @@ impl CallView {
                 row.into_any_element()
             })
             .collect();
-        let peer_rows: Vec<AnyElement> = snapshot
-            .peers
-            .iter()
-            .map(|(user_id, peer)| render_peer_stats(user_id, peer))
-            .collect();
 
-        v_flex()
-            .w_full()
+        let mut detail_lines: Vec<AnyElement> = vec![div()
+            .text_xs()
+            .text_color(muted)
+            .child(format!(
+                "Connection: {} · Relay: {}",
+                connection_label(snapshot.room.connection),
+                if snapshot.relay { "on" } else { "off" }
+            ))
+            .into_any_element()];
+        if let Some(creator) = creator {
+            detail_lines.push(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(format!("Creator: {creator}"))
+                    .into_any_element(),
+            );
+        }
+        if let Some(created) = created {
+            detail_lines.push(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(format!("Created: {created}"))
+                    .into_any_element(),
+            );
+        }
+        if let Some(capacity) = capacity.clone() {
+            detail_lines.push(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(format!("Participants: {capacity}"))
+                    .into_any_element(),
+            );
+        }
+
+        let info_content = v_flex()
+            .w(px(320.0))
             .gap_2()
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!(
-                                "Call status: {}",
-                                connection_label(snapshot.room.connection)
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(format!(
-                                "Relay: {}",
-                                if snapshot.relay { "on" } else { "off" }
-                            )),
-                    ),
-            )
-            .when_some(room_label, |this, label| {
-                this.child(div().text_sm().child(label))
-            })
+            .children(detail_lines)
             .when_some(reconnect_line, |this, line| {
                 this.child(
                     div()
@@ -1209,37 +1689,169 @@ impl CallView {
             .when_some(quality_line, |this, line| {
                 this.child(div().text_xs().text_color(muted).child(line))
             })
-            .when_some(closed_line, |this, line| {
-                this.child(div().text_xs().text_color(muted).child(line))
+            .when_some(snapshot.notice.clone(), |this, notice| {
+                this.child(div().text_xs().text_color(muted).child(notice))
+            })
+            .when(snapshot.video_degraded, |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child("Video quality is reduced to keep audio reliable under limited bandwidth."),
+                )
+            })
+            .when_some(action_error, |this, message| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(message),
+                )
+            })
+            .when_some(call_error, |this, message| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(message),
+                )
             })
             .when(!participant_rows.is_empty(), |this| {
                 this.child(
                     v_flex()
                         .gap_1()
-                        .child(div().text_xs().text_color(muted).child("Participants"))
+                        .child(div().text_xs().text_color(muted).child("Members"))
                         .children(participant_rows),
+                )
+            })
+            .into_any_element();
+
+        let peer_rows: Vec<AnyElement> = snapshot
+            .peers
+            .iter()
+            .map(|(user_id, peer)| render_peer_stats(user_id, peer))
+            .collect();
+        let debug_content = v_flex()
+            .w(px(380.0))
+            .gap_2()
+            .when_some(capture_line, |this, line| {
+                this.child(div().text_xs().text_color(muted).child(line))
+            })
+            .when(peer_rows.is_empty(), |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child("No peer statistics yet."),
                 )
             })
             .when(!peer_rows.is_empty(), |this| {
                 this.child(
-                    v_flex()
-                        .gap_2()
-                        .child(div().text_xs().text_color(muted).child("Peers"))
-                        .children(peer_rows),
+                    div()
+                        .id("call-debug-scroll")
+                        .w_full()
+                        .max_h(px(240.0))
+                        .overflow_y_scroll()
+                        .child(v_flex().gap_2().children(peer_rows)),
                 )
             })
+            .into_any_element();
+
+        let info_popover = Popover::new("call-room-info-popover")
+            .anchor(Anchor::TopRight)
+            .arrow(true)
+            .trigger(
+                Button::new("call-room-info-trigger")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Info),
+            )
+            .child(info_content);
+        let debug_popover = Popover::new("call-debug-popover")
+            .anchor(Anchor::TopRight)
+            .arrow(true)
+            .trigger(
+                Button::new("call-debug-trigger")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Bug),
+            )
+            .child(debug_content);
+
+        h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_4()
+            .py_2()
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().muted)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(room_title),
+                    )
+                    .when_some(room_id, |this, id| {
+                        this.child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(format!("Room ID: {id}")),
+                        )
+                    })
+                    .when_some(capacity, |this, capacity| {
+                        this.child(div().text_xs().text_color(muted).child(capacity))
+                    }),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .child(info_popover)
+                    .child(debug_popover)
+                    .child(
+                        Button::new("call-leave")
+                            .secondary()
+                            .small()
+                            .icon(IconName::PhoneOff)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.leave_call(window, cx);
+                            })),
+                    )
+                    .when(is_admin, |this| {
+                        this.child(
+                            Button::new("call-close-room")
+                                .danger()
+                                .small()
+                                .icon(IconName::SquareX)
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.confirm_close_room(window, cx);
+                                })),
+                        )
+                    }),
+            )
+            .into_any_element()
     }
+
 
     fn render_stage(
         &self,
         snapshot: &CallSnapshot,
         remote_previews: &BTreeMap<String, Arc<RenderImage>>,
         local_preview: Option<Arc<RenderImage>>,
-        media_state: &MediaState,
-        devices_empty: bool,
-        loading_devices: bool,
-        mic_state: MicrophoneState,
-        mic_muted: bool,
+        local_media: &LocalMediaViewState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let self_id = snapshot
@@ -1248,13 +1860,13 @@ impl CallView {
             .as_ref()
             .map(|participant| participant.user_id.clone());
 
-        let local_placeholder = if loading_devices {
+        let local_placeholder = if local_media.loading_devices {
             TilePlaceholder::Loading("Loading cameras...".to_string())
-        } else if devices_empty {
+        } else if local_media.devices.is_empty() {
             TilePlaceholder::NoCamera("No camera was found".to_string())
-        } else if matches!(media_state, MediaState::Starting) {
+        } else if matches!(local_media.state, MediaState::Starting) {
             TilePlaceholder::Loading("Starting camera...".to_string())
-        } else if matches!(media_state, MediaState::Failed) {
+        } else if matches!(local_media.state, MediaState::Failed) {
             TilePlaceholder::Failed("Preview unavailable".to_string())
         } else {
             TilePlaceholder::Off("Camera preview is off".to_string())
@@ -1266,8 +1878,9 @@ impl CallView {
             email: None,
             image: local_preview,
             placeholder: local_placeholder,
-            camera_on: matches!(media_state, MediaState::Running),
-            microphone_on: matches!(mic_state, MicrophoneState::Running) && !mic_muted,
+            camera_on: matches!(local_media.state, MediaState::Running),
+            microphone_on: matches!(local_media.mic_state, MicrophoneState::Running)
+                && !local_media.mic_muted,
         }];
 
         let mut participants: Vec<(String, String)> = Vec::new();
@@ -1328,7 +1941,7 @@ impl CallView {
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .child(Self::render_tile(focused_tile, false, true, cx)),
+                                .child(self.render_tile(focused_tile, false, true, local_media, cx)),
                         )
                         .child(
                             v_flex()
@@ -1338,7 +1951,7 @@ impl CallView {
                                 .children(
                                     others
                                         .iter()
-                                        .map(|tile| Self::render_tile(tile, true, false, cx)),
+                                        .map(|tile| self.render_tile(tile, true, false, local_media, cx)),
                                 ),
                         )
                         .into_any_element()
@@ -1355,7 +1968,7 @@ impl CallView {
                     .children(
                         tiles
                             .iter()
-                            .map(|tile| Self::render_tile(tile, false, false, cx)),
+                            .map(|tile| self.render_tile(tile, false, false, local_media, cx)),
                     )
                     .into_any_element()
             };
@@ -1369,9 +1982,11 @@ impl CallView {
     }
 
     fn render_tile(
+        &self,
         tile: &CallTileData,
         compact: bool,
         focused: bool,
+        local_media: &LocalMediaViewState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
@@ -1469,7 +2084,8 @@ impl CallView {
         }
 
         let tile_id = tile.id.clone();
-        div()
+        let is_local = matches!(tile.id, CallTileId::Local);
+        let tile_element = div()
             .id(format!("call-tile-{}", tile.id.key()))
             .w_full()
             .aspect_ratio(4.0 / 3.0)
@@ -1497,8 +2113,18 @@ impl CallView {
                     .py_1()
                     .bg(rgba(0x000000a6))
                     .child(label_row),
-            )
-            .into_any_element()
+            );
+
+        if is_local {
+            v_flex()
+                .w_full()
+                .gap_2()
+                .child(tile_element)
+                .child(self.render_local_media_bar(local_media, compact, cx))
+                .into_any_element()
+        } else {
+            tile_element.into_any_element()
+        }
     }
 
     fn render_chat(
@@ -1659,6 +2285,17 @@ impl Render for CallView {
                 .into_any_element();
         };
 
+        let blocked_call = self.call.as_ref().and_then(|call| {
+            let service = call.read(cx);
+            if !service.is_blocked_for(self.account_id()) {
+                return None;
+            }
+            Some(service.active_account_email().map(str::to_string))
+        });
+        if let Some(active_email) = blocked_call {
+            return self.render_blocked(active_email.as_deref(), cx);
+        }
+
         let (
             devices,
             loading_devices,
@@ -1759,10 +2396,20 @@ impl Render for CallView {
             .as_ref()
             .is_some_and(|participant| participant.role == RoomRole::Admin);
 
-        let show_call_status = call_active
-            || call_snapshot.room.room.is_some()
-            || !matches!(call_snapshot.room.connection, ConnectionState::Idle)
-            || call_snapshot.room.closed_reason.is_some();
+        let local_media = LocalMediaViewState {
+            devices,
+            selected,
+            state,
+            loading_devices,
+            devices_error,
+            capture_error: error,
+            mic_state,
+            mic_muted,
+            mic_volume,
+            remote_volume,
+            mic_error,
+            playback_error,
+        };
 
         if let Some(CallTileId::Remote(user_id)) = &self.focused_tile {
             let self_id = call_snapshot
@@ -1789,76 +2436,103 @@ impl Render for CallView {
             }
         }
 
-        let inactive_snapshot = CallSnapshot::default();
-        let stage_snapshot = if call_active {
-            &call_snapshot
-        } else {
-            &inactive_snapshot
-        };
-        let stage = self.render_stage(
-            stage_snapshot,
-            &remote_previews,
-            preview,
-            &state,
-            devices.is_empty(),
-            loading_devices,
-            mic_state,
-            mic_muted,
-            cx,
-        );
-        let chat_panel = call_active.then(|| {
-            self.render_chat(
-                &call_snapshot,
-                matches!(call_snapshot.room.connection, ConnectionState::Connected),
+        let header = v_flex()
+            .w_full()
+            .gap_1()
+            .child(
+                div()
+                    .text_2xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Calls"),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Local camera preview and CallRoom video calls."),
+            );
+
+        if !call_active {
+            let closed_notice = call_snapshot.room.closed_reason.map(|reason| match reason {
+                CloseReason::AdminClosed => "The room was closed by the admin.".to_string(),
+                CloseReason::Empty => "The room was closed because everyone left.".to_string(),
+                CloseReason::Expired => "The room has expired.".to_string(),
+            });
+            let lobby = self.render_lobby(
+                &rooms,
+                rooms_loading,
+                rooms_error,
+                self.open_lobby_form,
+                relay_only,
+                creating_room,
+                create_room_error,
+                self.join_error.clone(),
+                call_error,
+                closed_notice,
                 cx,
+            );
+            return div()
+                .id("calls-page")
+                .size_full()
+                .overflow_y_scroll()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .p_6()
+                        .gap_4()
+                        .child(header)
+                        .child(lobby),
+                )
+                .into_any_element();
+        }
+
+        let capture_line = format.map(|format| {
+            format!(
+                "{}x{} · {} fps · {} frames · {} dropped",
+                format.width,
+                format.height,
+                format.fps(),
+                stats.frames_captured,
+                stats.encoder_dropped_frames
             )
         });
-        let chat_on_side = chat_panel.is_some()
-            && window.viewport_size().width >= px(SIDE_CHAT_MIN_WIDTH);
+        let room_info = self.render_room_info(
+            &call_snapshot,
+            is_admin,
+            capture_line,
+            self.action_error.clone(),
+            call_error,
+            cx,
+        );
+        let stage = self.render_stage(
+            &call_snapshot,
+            &remote_previews,
+            preview,
+            &local_media,
+            cx,
+        );
+        let chat_panel = self.render_chat(
+            &call_snapshot,
+            matches!(call_snapshot.room.connection, ConnectionState::Connected),
+            cx,
+        );
+        let chat_on_side = window.viewport_size().width >= px(SIDE_CHAT_MIN_WIDTH);
         let video_area: AnyElement = if chat_on_side {
             h_flex()
                 .w_full()
                 .items_start()
                 .gap_4()
                 .child(div().flex_1().min_w(px(0.0)).child(stage))
-                .when_some(chat_panel, |this, panel| {
-                    this.child(div().w(px(340.0)).flex_shrink_0().child(panel))
-                })
+                .child(div().w(px(340.0)).flex_shrink_0().child(chat_panel))
                 .into_any_element()
         } else {
             v_flex()
                 .w_full()
                 .gap_4()
                 .child(stage)
-                .when_some(chat_panel, |this, panel| this.child(panel))
+                .child(chat_panel)
                 .into_any_element()
         };
-        let lobby_panel = (!call_active).then(|| {
-            self.render_lobby(
-                &rooms,
-                rooms_loading,
-                rooms_error,
-                creating_room,
-                create_room_error,
-                cx,
-            )
-        });
-
-        let error_message = self
-            .join_error
-            .clone()
-            .or(call_error)
-            .or(error)
-            .or(devices_error);
-        let status_line = format.map(|format| {
-            format!(
-                "{}x{} · {} fps · {} frames",
-                format.width,
-                format.height,
-                format.fps(),
-                stats.frames_captured
-            )
-        });
 
         div()
             .id("calls-page")
@@ -1869,155 +2543,24 @@ impl Render for CallView {
                     .w_full()
                     .p_6()
                     .gap_4()
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Calls"),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("Local camera preview and CallRoom video calls."),
-                            ),
-                    )
-                    .when_some(lobby_panel, |this, panel| this.child(panel))
-                    .child(video_area)
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .gap_3()
-                            .p_4()
-                            .rounded(cx.theme().radius_lg)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().muted)
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Join a CallRoom room"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("Start the camera and microphone below before joining to send video and audio. Joining without them negotiates receive-only tracks."),
-                            )
-                            .child(self.render_call_controls(
-                                call_active,
-                                relay_only,
-                                call_snapshot.room.connection,
-                                is_admin,
-                                cx,
-                            ))
-                            .when_some(self.action_error.clone(), |this, message| {
-                                this.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().danger)
-                                        .child(message),
-                                )
-                            })
-                            .when(call_snapshot.video_degraded, |this| {
-                                this.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(
-                                            "Video quality is reduced to keep audio reliable under limited bandwidth.",
-                                        ),
-                                )
-                            })
-                            .when_some(call_snapshot.notice.clone(), |this, notice| {
-                                this.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(notice),
-                                )
-                            })
-                            .when(show_call_status, |this| {
-                                this.child(self.render_call_status(&call_snapshot, cx))
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .gap_3()
-                            .p_4()
-                            .rounded(cx.theme().radius_lg)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().muted)
-                            .child(self.render_capture_controls(
-                                &devices,
-                                selected.as_deref(),
-                                &state,
-                                loading_devices,
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(
-                                        "The preview stays on the latest frame, so a slow UI never accumulates old frames.",
-                                    ),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .gap_3()
-                            .p_4()
-                            .rounded(cx.theme().radius_lg)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().muted)
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Microphone"),
-                            )
-                            .child(self.render_microphone_controls(
-                                mic_state,
-                                mic_muted,
-                                mic_volume,
-                                remote_volume,
-                                mic_error,
-                                playback_error,
-                                cx,
-                            )),
-                    )
-                    .when_some(status_line, |this, line| {
-                        this.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(line),
-                        )
-                    })
-                    .when_some(error_message, |this, message| {
-                        this.child(
-                            div()
-                                .w_full()
-                                .p_3()
-                                .rounded(cx.theme().radius_lg)
-                                .border_1()
-                                .border_color(cx.theme().danger)
-                                .text_sm()
-                                .text_color(cx.theme().danger)
-                                .child(message),
-                        )
-                    }),
+                    .child(header)
+                    .child(room_info)
+                    .child(video_area),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volume_meter_reaches_full_scale_at_normal_speech_level() {
+        assert_eq!(volume_meter_level(0.0), 0);
+        assert_eq!(volume_meter_level(0.02), 1);
+        assert_eq!(volume_meter_level(0.05), 3);
+        assert_eq!(volume_meter_level(0.1), VOLUME_METER_BARS);
+        assert_eq!(volume_meter_level(0.5), VOLUME_METER_BARS);
     }
 }

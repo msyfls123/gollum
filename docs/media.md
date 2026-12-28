@@ -1,6 +1,6 @@
 # 媒体与视频通话设计（Media / CallRoom）
 
-> 状态：M0–M5 已实现。M0 包含 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom HTTP/WS + `RoomSession` 信令（含假 HTTP/WS 集成测试）；M1 包含 `gollum-media` 的帧类型、preview 管线、Nokhwa 摄像头采集与桌面端 `CallView` 本地预览；M2 实现 VP8 单向视频（Rust → Browser）；M3 实现远端 VP8 接收/解码与渲染；M4 实现 Opus 音频双向传输、麦克风采集/静音、远端混音播放与音频优先带宽策略；M5 实现多人视频网格/spotlight、房间聊天与响应式聊天布局（宽窗口在视频右侧、窄窗口在视频下方）、Lobby 房间列表/创建、管理员转移/关闭房间、quality-policy 强制与自适应分辨率/码率、重连与关闭状态 UI，以及 TURN 凭据 `expiresAt - 5 分钟` 临期刷新。M6（平台打包/体验/稳定性）与 AEC/NS/AGC 仍为规划中；房间密码重置因服务端暂无 REST API 暂不实现，TURN 刷新当前只作用于后续新建 Peer（已有 Peer 的 ICE restart 仍复用创建时的 ICE 配置）。后续实现时按本方案逐步落地，并同步更新 `docs/crate-architecture.md` 与 `AGENTS.md`。
+> 状态：M0–M6 已实现。M0 包含 `gollum-room-protocol` 与 `gollum-call` 的 CallRoom HTTP/WS + `RoomSession` 信令（含假 HTTP/WS 集成测试）；M1 包含 `gollum-media` 的帧类型、preview 管线、Nokhwa 摄像头采集与桌面端 `CallView` 本地预览；M2 实现 VP8 单向视频（Rust → Browser）；M3 实现远端 VP8 接收/解码与渲染；M4 实现 Opus 音频双向传输、麦克风采集/静音、远端混音播放与音频优先带宽策略；M5 实现多人视频网格/spotlight、房间聊天与响应式聊天布局（宽窗口在视频右侧、窄窗口在视频下方）、Lobby 房间列表/创建、管理员转移/关闭房间、quality-policy 强制与自适应分辨率/码率、重连与关闭状态 UI，以及 TURN 凭据 `expiresAt - 5 分钟` 临期刷新；M6 实现平台权限文案/打包配置（macOS `Info.plist` 用途说明）、多账号单活动通话阻断与窗口安全释放、房间信息条上的调试统计 `Popover`、掉帧统计与英文错误文案统一。发布构建按当前决策保持未签名（不配置 macOS/Windows 签名证书）；真实权限弹窗、长时 soak 与真实网络/设备联调仍需按 10.2 手动验收。房间密码重置因服务端暂无 REST API 暂不实现，TURN 刷新当前只作用于后续新建 Peer（已有 Peer 的 ICE restart 仍复用创建时的 ICE 配置），AEC/NS/AGC 仍为后续优化。后续实现时按本方案逐步落地，并同步更新 `docs/crate-architecture.md` 与 `AGENTS.md`。
 
 ## 1. 目标与范围
 
@@ -606,6 +606,7 @@ stateDiagram-v2
   - 第一版限制：同一时刻只有一个活动通话/采集租约；其他窗口尝试加入时提示先离开当前通话（英文提示），避免两个 PeerConnection 争抢同一摄像头。
   - 后续如需多窗口同时通话，可将 `RoomSession` 按窗口/账号持有，共享 `MediaService` 的采集源与编码帧 fan-out。
 - M2 实际实现：`CallService` 在 `controller::init` 中创建并由 `AppController` 持有，`controller::call_service(cx)` 返回共享 `Entity<CallService>`；`CallView` 用 `controller::account_cookie_for_window(cx, window)` 解析当前窗口账号 cookie，无 cookie 时返回英文错误 `Sign in to join a call.`；已有活动通话时 `CallService::join` 拒绝并返回 `Leave the current call before joining another room.`；`CallService::leave`（由 `Leave call` 或 `CallView` release 触发）发送 leave 并释放 session/编码线程，`CallService` 实现 `Drop` 作为退出兼容清理；`MediaService` 在采集期间把有界 encoder 队列转发到 `tokio::sync::broadcast` 供当前通话消费。
+- M6 实际实现（多账号单活动通话）：`CallService` 记录 `active_account: Option<CallAccount>`（账号 id + email）作为当前唯一活动通话的拥有者；其他账号窗口的 `CallView` 通过 `CallService::is_blocked_for` 判断被阻断，只渲染英文提示面板 “Calls are active in another account”（含当前通话账号邮箱），隐藏并阻断所有通话/摄像头/麦克风/房间列表操作；`CallService::join` / `create_room` 在服务层再次拒绝跨账号操作；`CallServiceEvent::RoomCreated` 携带 `account_id`，避免创建房间后其他账号窗口的 `CallView` 误自动加入。被阻断窗口的 `CallView` 在释放/切换路由时不会调用共享 `CallService::leave`、`MediaService::release_preview` 或 `AudioService::release`，避免关闭其他账号窗口时误中断拥有者的通话与采集。账号拥有者离开、房间关闭或 `RoomSession::Left` 后清除 `active_account`，其他账号窗口自动恢复可用。
 - 关闭窗口、退出登录/切换账号、应用退出时：
   - 如果该窗口拥有活动通话或采集租约，执行 `leave`、关闭 WebSocket、关闭所有 PeerConnection、停止并 join 采集线程；
   - 清理 GPUI 预览纹理/远端视频句柄；
@@ -641,6 +642,7 @@ stateDiagram-v2
 - M4 实际 `CallView`：新增 `Microphone` 控制区（`Start microphone` / `Stop microphone` / `Retry microphone` / `Starting...`、`Mute microphone` `Switch`、`Microphone level: XX%` 与 `Remote audio: XX%` 电平显示，麦克风/播放错误以英文提示）；`CallView` 观察共享 `AudioService` 并把采集状态与静音状态同步到 `CallService::set_local_audio` / `set_microphone_muted`；`CallSnapshot.video_degraded` 为真时显示英文提示 “Video quality is reduced to keep audio reliable under limited bandwidth.”；切换路由或释放视图时 `AudioService::release` 停止麦克风与播放。
 - M5 实际 `CallView`（多人布局 + 聊天）：将本地 tile 与远端成员 tile 合并为参与者 gallery（统一 4:3、黑底、`ObjectFit::Contain`，底部半透明标签显示 `You` / email 及摄像头/麦克风关闭图标，无画面时显示头像或英文占位文案）；1 人时单列完整展示，2 人并排 2 列，3/4 人使用 2 列 grid。点击任意 tile 进入 spotlight：左侧 `flex_1` 放大该 tile，右侧固定 150px 竖排其余紧凑 tile；点击放大中的 tile 或点击右侧其他 tile 切换/恢复。聊天面板仅在通话进行中显示：消息来自 `CallSnapshot.room.chat`，自己消息右对齐（`You` + 英文 `Chat` 面板），消息列表固定高度可滚动并在新消息到来时自动滚到底部，输入框 + `Send` 按钮（Enter 发送，成功后清空输入，仅 `Connected` 时可发送），聊天校验/发送错误通过视图内 `chat_error` 英文提示展示，不设置通话错误、不退出连接。响应式布局：窗口 viewport 宽度 `>= 1180px` 时聊天面板固定 `340px` 显示在视频区域右侧，较窄时继续显示在视频区域下方。
 - M5 实际 `CallView`（Lobby + 管理员 + 状态）：非通话状态显示 `Active rooms` 列表（房间名、创建者邮箱、`participantCount/maxParticipants`、创建时间、是否加密）与 `Refresh`，提供创建房间表单（名称、可选 masked 密码、容量 2/3/4 `RadioGroup`、`Create room`），创建成功后自动加入；房间带密码且密码输入为空时提示先输入密码；关闭房间按钮弹出确认对话框。状态面板显示成员管理员徽章、`Make admin`、`Reconnecting to the room (attempt N)...`、`Quality policy: ...` 与房间关闭原因（管理员关闭/全部离开/过期）。`CallView` 离开通话或收到 `room-closed` 后刷新房间列表并回到 Lobby。
+- M6 实际 `CallView`（布局重构）：未加入房间时只展示 Lobby，`Create room` / `Join room` 作为按钮放在 Lobby 顶部，点击后才展开对应表单卡片（再次点击或 `Close` 收起）；创建房间卡默认隐藏名称/密码/容量/`Create room`，加入房间卡包含 Room ID、密码、`Relay only` 与 `Join room`。加入房间后顶部仅显示一条压缩的房间信息条（房间名、`Room ID`、连接人数/总容量、`Info` 图标 Popover、`Debug` 图标 Popover、`Leave` 与管理员 `Close room` 图标按钮）；连接/Relay 状态、创建者、创建时间、成员列表与 `Make admin`、重连/质量策略/关闭原因/降级提示和错误信息均收进 `Info` Popover，下方为视频区与聊天区。Camera 与 Microphone 操作不再占用大块卡片，而是收进本地视频 tile 下方的 `Popover`（camera 触发按钮与 microphone 触发按钮）；相机面板包含设备选择、启动/停止/重试与 `Refresh`，麦克风面板包含启动/停止/重试、`Mute microphone` `Switch`、5 阶音量指示与 `Remote audio: XX%`。麦克风音量改为 5 个高度递增（6/10/14/18/22px）的圆角矩形，底端对齐形成梯形，未达到半透明灰、达到绿色；静音时全部为灰色。由于原始 RMS 语音通常在 0.05–0.2，音量归一化乘以 10（`VOLUME_METER_GAIN`）后再映射到 5 格，使正常说话可以亮到第 5 格。房间信息条上的 `Debug` 图标 Popover 展示采集状态行（含 encoder dropped frames）与每 Peer 统计（高度受限可滚动）。所有用户可见文案仍为英文，多账号阻断行为保持不变。
 
 ### 7.4 UI 状态与交互
 
@@ -668,13 +670,13 @@ M2 实际在 GPUI 侧暴露 `CallSnapshot { room: RoomSnapshot, peers: BTreeMap<
 界面要点：
 
 - 视频网格：按成员展示 4:3 视频框；远端画面 `contain` 居中留黑；无画面时显示头像 + email；本地预览可单独标记“You”。M5 实际：本地 tile 与远端 tile 统一进入 gallery，2 人并排、3/4 人 2 列 grid；点击 tile 进入 spotlight（左侧放大、右侧竖排其余 tile），再次点击恢复网格。
-- 本地/远端音量条可复用 5 级圆角矩形样式（参考 Web `VolumeMeter`），默认淡灰、达到级别绿色；本地预览默认静音。
-- 顶部/侧边展示房间状态（Connecting/Reconnecting/Connected）、房间名、人数上限；错误和提示用英文。
-- 控制条：摄像头开关、麦克风开关、离开房间；离开需要确认或明确按钮语义；摄像头/麦克风不可用时给出提示但不阻止留在房间。
-- 成员列表：在线状态、管理员徽章、摄像头/麦克风状态、管理员可转移管理员/关闭房间；操作失败显示错误。M5 实际：成员行显示 admin/member 徽章，管理员对其他非管理员成员显示 `Make admin`；通话控制区显示 `Close room`（带确认对话框）；重连尝试次数、quality-policy 生效分辨率与房间关闭原因在状态面板展示。
+- 本地/远端音量条复用 5 级圆角矩形样式（参考 Web `VolumeMeter`），默认淡灰、达到级别绿色；本地预览默认静音。M6 实际：5 个高度递增的圆角矩形（6/10/14/18/22px）底端对齐呈梯形，未达到为半透明灰、达到为绿色；静音时全部为灰色；原始 RMS 语音电平乘以 10 后再映射到 5 格，正常说话可达到满格。
+- 顶部/侧边展示房间状态（Connecting/Reconnecting/Connected）、房间名、人数上限；错误和提示用英文。M6 实际：加入房间后页面顶部仅保留一条压缩的房间信息条，只展示房间名、`Room ID`、连接人数/总容量、`Info` 图标 Popover、`Debug` 图标 Popover、`Leave` 与 `Close room` 图标按钮；其他房间、成员与提示信息收进 `Info` Popover。
+- 控制条：摄像头开关、麦克风开关、离开房间；离开需要确认或明确按钮语义；摄像头/麦克风不可用时给出提示但不阻止留在房间。M6 实际：摄像头与麦克风操作收进本地视频 tile 下方的 `Popover`；未加入房间时只显示 Lobby，不显示本地预览与控制。
+- 成员列表：在线状态、管理员徽章、摄像头/麦克风状态、管理员可转移管理员/关闭房间；操作失败显示错误。M5 实际：成员行显示 admin/member 徽章，管理员对其他非管理员成员显示 `Make admin`；房间信息卡顶部显示 `Leave call` 与 `Close room`（带确认对话框）；重连尝试次数、quality-policy 生效分辨率与房间关闭原因在房间信息卡展示。
 - 聊天面板：输入框、发送按钮、消息列表（纯文本、去重、保留最近 200 条）、可滚动；聊天错误不退出连接。M5 实际：仅通话进行中显示；自己消息右对齐，显示发送者邮箱与 UTC `HH:MM` 时间，消息列表自动滚动到底部，Enter 或 `Send` 发送，错误以 `Chat error: ...` 单独展示；宽窗口（viewport 宽度 `>= 1180px`）显示在视频区右侧固定 340px，窄窗口在视频区下方。
 - 密码门/加入错误：401/404/409/403 映射到英文提示；密码输入不持久化。
-- 调试面板（已确认支持）：展示 Peer 连接状态、ICE candidate pair、RTT、FPS、码率、丢包、重连事件，并提供 relay-only 配置开关；默认隐藏/不参与主渲染循环，可从调试入口或设置中打开。
+- 调试面板（已确认支持）：展示 Peer 连接状态、ICE candidate pair、RTT、FPS、码率、丢包、重连事件，并提供 relay-only 配置开关；默认隐藏/不参与主渲染循环，可从调试入口或设置中打开。M6 实际：房间信息条上的 `Debug` 图标 Popover 展示采集状态行（含 encoder dropped frames）与每 Peer 详细统计（高度受限并支持滚动）；房间详细状态、成员列表与 relay-only 配置仍在 `Info` Popover 与 Lobby Join 表单中展示。
 - 复用 `default_avatar`/`avatar_for` 展示成员头像；头像只依赖既有身份信息，不引入网络头像请求。
 
 ## 8. 安全与隐私
@@ -785,6 +787,12 @@ M2 实际在 GPUI 侧暴露 `CallSnapshot { room: RoomSnapshot, peers: BTreeMap<
 
 ### Phase M6 — 平台打包、体验与稳定性（对应 Web R4）
 
+> 实现状态：已完成代码与配置项；真实权限弹窗与长时 soak 仍需人工验收。
+> 平台权限与打包：macOS 通过 `apps/desktop/Info.plist` + `build.rs` 嵌入 `NSCameraUsageDescription` / `NSMicrophoneUsageDescription`，使用英文用途说明；Windows 使用 Media Foundation 与系统隐私设置授权，采集错误统一映射为英文权限/设备提示（`Camera access was denied. Allow camera access in your system privacy settings and try again.` 等）；release workflow 按当前决策输出未签名 zip，不配置 macOS/Windows 签名证书。
+> 稳定性与体验：保留既有有界队列（preview latest-frame、encoder 有界队列、无界独立音频 sink、candidate 队列上限 50），采集状态行展示 `encoder_dropped_frames`；通话状态面板默认隐藏 Peer 详细调试统计，通过 `Debug info` 按钮按需展开；relay-only 开关与英文错误文案统一。
+> 多账号：实现单活动通话账号归属与阻断，其他账号的 `Calls` 页面显示英文阻断提示并隐藏/拒绝操作，被阻断窗口释放时不影响拥有者通话与媒体设备。
+> 自动化测试：`apps/desktop` `business::call::tests::active_call_blocks_other_accounts_only` 覆盖账号阻断判定；真实双击/多账号窗口切换、权限弹窗、长时通话 soak 与 GPU/CPU 占用仍按 10.2 手动验收。
+
 - macOS/Windows 摄像头/麦克风权限文案、打包配置和人工权限测试；
 - 有界队列调优、CPU/内存优化、长时间通话 soak；
 - 调试统计面板、relay-only 配置开关、错误提示、英文文案统一；
@@ -812,6 +820,7 @@ Nokhwa -> VideoFrame -> VP8 encoder
 - **Peer 协商**：offer/answer 发起规则、polite/glare、candidate 排队与上限、ICE restart、Peer 清理；以 mock/SDP 事件驱动单元测试。M2 已覆盖：`gollum-media` `webrtc::peer::tests::loopback_peers_negotiate_and_send_vp8_rtp`（offerer 带 video+recvonly audio，answerer 在 `set_remote_offer` 后添加 track，VP8 RTP 送达）、`gollum-call` `media::tests`（polite 规则、glare 动作、candidate 上限 50、relay 聚合、ICE restart 触发、分辨率码率、sample duration）与 `tests/m2_flow.rs`（假 HTTP/WS 驱动 `CallMediaSession`：Rust 作为 offerer 响应 `participant-joined`、Rust 作为 answerer 响应浏览器 offer、VP8 帧经 loopback WebRTC 送达对端、TURN 失败回退默认 STUN 与请求顺序）。M3 新增：`gollum-media` `codec::vp8_decode` 单元测试、`webrtc::vp8_rtp` 组帧/缺包测试、loopback 解码断言；`gollum-call` `m2_flow.rs::browser_video_is_decoded_and_cleared_when_participant_leaves` 验证浏览器 VP8 帧解码为 64x64 BGRA 并在 `participant-left` 后清除。M4 新增：`gollum-media` `codec::opus` 编解码/PLC/校验测试、`audio::mixer` jitter buffer 混音与缺包隐藏测试、`webrtc::peer::tests::loopback_peers_exchange_opus_audio`（loopback 两端互发 Opus RTP 并解码）；`gollum-call` `media::tests` 的音频优先策略测试（拥塞降级→暂停→恢复、无音频不降级、loss/RTT/可用码率判定）与 `m2_flow.rs`（`rust_audio_is_sent_to_browser_answerer`、`browser_audio_is_decoded_to_remote_audio_stream`）。M5 新增：`gollum-call` `m2_flow.rs::media_session_sends_and_receives_chat` 验证 `CallMediaSession::send_chat` 的空白/超长消息校验、WS `{"type":"chat"}` 发送与服务端聊天消息写入快照；`gollum-media` `pipeline::tests` 验证短边缩放尺寸与下采样像素、`webrtc::peer::tests::video_sender_max_bitrate_updates_parameters` 验证 sender `maxBitrate` 更新；`gollum-call` `media::tests` 的 `quality_policy_forces_and_adapts_resolution`、`adaptive_quality_policy_never_exceeds_its_max_resolution`、`quality_policy_respects_configured_max_bitrate`、`turn_refresh_delay_schedules_before_expiry` 验证质量策略与 TURN 刷新时机。
 - **管线**：preview latest-frame 覆盖、encoder 有界队列非阻塞/丢帧、音频独立队列（`AudioFrameSink` 无界通道与 `tokio::sync::broadcast` 麦克风帧流）、采集 stop/join。
 - **质量策略**：relay 阈值（2/3/4 人）由服务端协议逻辑覆盖；客户端测试覆盖 forced 480p/720p、adaptive 降级/恢复计数、`maxResolution` 上限、配置码率上限、sender `maxBitrate` 与帧缩放。
+- **多账号与体验（M6）**：`business::call::tests::active_call_blocks_other_accounts_only` 验证活动通话只阻断其他账号、拥有者不受阻断、退出后解除阻断；被阻断窗口的 UI 与释放路径通过代码路径与手动双账号窗口验收。
 - **HTTP/WS 集成**：使用本地假 HTTP + WebSocket 服务器（仿照现有 auth/location 测试）验证 join 错误、Cookie/Origin/Authorization 注入、消息转发、关闭码、重连退避；测试绝不访问真实 `dashboard.ebichu.cc`。
 - **Media 抽象**：Nokhwa/编码器/WebRTC 可用 mock 或 feature-gated smoke test；真实互通测试标记为手动/显式环境测试。
 
@@ -839,7 +848,7 @@ Nokhwa -> VideoFrame -> VP8 encoder
 
 - macOS：`Info.plist` 包含相机/麦克风用途说明；测试首次权限弹窗与拒绝后重试；
 - Windows：验证 Media Foundation 设备访问、防火墙/TURN UDP/TCP 行为、安装包运行；
-- 发布构建未签名时继续遵循现有 release workflow 说明；签名/公证不写入仓库秘密。
+- 发布构建未签名时继续遵循现有 release workflow 说明；当前暂不配置 macOS/Windows 签名证书，签名/公证不写入仓库秘密。
 
 ## 11. 风险与已确认决策
 
@@ -868,8 +877,10 @@ Nokhwa -> VideoFrame -> VP8 encoder
 2. **里程碑顺序**：音频与视频不要求在同一里程碑；先按 M2/M3 跑通视频垂直切片，M4 再补音频。
 3. **房间能力**：支持创建房间（`POST /api/rooms`）和房间列表/加入；密码重置不作要求，若后续产品需要再由 dashboard 补充 REST API 后接入。
 4. **并发模型**：第一版单活动通话，进程级 `MediaService`/`CallService` 管理设备租约；多窗口并行通话留到后续。
-5. **调试能力**：支持 relay-only 配置开关和调试面板（展示连接/候选对/统计指标）。
-6. **媒体引擎与编解码**：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8（M2 实际采用纯 Rust `vp8-encoder 0.1.3`，`gollum-media` `vp8` feature，无 libvpx 原生依赖）+ Opus（规划于 M4，绑定待定）；H.264 硬件编码、VP9、AV1 与 Google libwebrtc FFI 暂不进入第一版。
+5. **调试能力**：支持 relay-only 配置开关和调试面板（展示连接/候选对/统计指标）；M6 实际默认隐藏 Peer 详细统计，通过 `Debug info` 按钮展开。
+6. **发布签名**：暂时不配置 macOS/Windows 签名证书，release workflow 继续产出未签名构建。
+7. **多账号通话限制**：同一进程只允许一个账号发起/加入通话；其他账号的 Calls 界面显示阻断文案并禁止操作，拥有者离开后恢复。
+8. **媒体引擎与编解码**：`webrtc` crate（webrtc-rs `0.21.5`）+ VP8（M2 实际采用纯 Rust `vp8-encoder 0.1.3`，`gollum-media` `vp8` feature，无 libvpx 原生依赖）+ Opus（规划于 M4，绑定待定）；H.264 硬件编码、VP9、AV1 与 Google libwebrtc FFI 暂不进入第一版。
 
 后续待定/验证项（不阻塞按里程碑实施）：
 

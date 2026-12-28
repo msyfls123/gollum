@@ -31,11 +31,22 @@ fn call_runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
+/// Account identity that owns the active call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallAccount {
+    pub id: String,
+    pub email: String,
+}
+
+const OTHER_ACCOUNT_CALL_MESSAGE: &str =
+    "Another account is already in a call. Leave that call before using calls in this account.";
+
 /// Events emitted by [`CallService`] for views to react to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallServiceEvent {
     /// A room was created from the lobby; the view should join it.
     RoomCreated {
+        account_id: String,
         room_id: String,
         password: Option<String>,
     },
@@ -61,6 +72,7 @@ pub struct CallService {
     rooms_task: Option<Task<()>>,
     create_task: Option<Task<()>>,
     session_cookie: Option<SessionCookie>,
+    active_account: Option<CallAccount>,
     session: Option<CallMediaSession>,
     generation: u64,
     state_task: Option<Task<()>>,
@@ -90,6 +102,7 @@ impl CallService {
             rooms_task: None,
             create_task: None,
             session_cookie: None,
+            active_account: None,
             session: None,
             generation: 0,
             state_task: None,
@@ -127,6 +140,24 @@ impl CallService {
 
     pub fn is_active(&self) -> bool {
         self.session.is_some()
+    }
+
+    pub fn active_account_email(&self) -> Option<&str> {
+        self.active_account
+            .as_ref()
+            .map(|account| account.email.as_str())
+    }
+
+    /// Returns true when an active call belongs to a different account (or no
+    /// account context is available), so this window must not touch it.
+    pub fn is_blocked_for(&self, account_id: Option<&str>) -> bool {
+        account_call_blocked(
+            self.session.is_some(),
+            self.active_account
+                .as_ref()
+                .map(|account| account.id.as_str()),
+            account_id,
+        )
     }
 
     pub fn connection(&self) -> ConnectionState {
@@ -208,9 +239,19 @@ impl CallService {
         name: String,
         max_participants: u32,
         password: Option<String>,
+        account: Option<CallAccount>,
         cookie: Option<SessionCookie>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let Some(account) = account else {
+            return self.fail_create_room("Sign in to create a room.", cx);
+        };
+        if self.session.is_some() {
+            if self.is_blocked_for(Some(&account.id)) {
+                return self.fail_create_room(OTHER_ACCOUNT_CALL_MESSAGE, cx);
+            }
+            return self.fail_create_room("Leave the current call before creating another room.", cx);
+        }
         let name = name.trim().to_string();
         if name.is_empty() || name.chars().count() > 50 {
             return self.fail_create_room("Room name must be 1-50 characters.", cx);
@@ -247,6 +288,7 @@ impl CallService {
             max_participants,
             password: password.clone(),
         };
+        let account_id = account.id;
         let join_password = password;
         let handle = call_runtime().spawn(async move { client.create_room(&request).await });
         let task = cx.spawn(async move |this, cx| {
@@ -259,6 +301,7 @@ impl CallService {
                         service.rooms.retain(|room| room.id != response.room.id);
                         service.rooms.insert(0, response.room.clone());
                         cx.emit(CallServiceEvent::RoomCreated {
+                            account_id: account_id.clone(),
                             room_id: response.room.id,
                             password: join_password,
                         });
@@ -311,15 +354,22 @@ impl CallService {
         &mut self,
         room_id: String,
         password: Option<String>,
+        account: Option<CallAccount>,
         cookie: Option<SessionCookie>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        let Some(account) = account else {
+            return self.fail("Sign in to join a call.", cx);
+        };
+        if self.session.is_some() {
+            if self.is_blocked_for(Some(&account.id)) {
+                return self.fail(OTHER_ACCOUNT_CALL_MESSAGE, cx);
+            }
+            return self.fail("Leave the current call before joining another room.", cx);
+        }
         let room_id = room_id.trim().to_string();
         if room_id.is_empty() {
             return self.fail("Room ID cannot be empty.", cx);
-        }
-        if self.session.is_some() {
-            return self.fail("Leave the current call before joining another room.", cx);
         }
         let Some(cookie) = cookie else {
             return self.fail("Sign in to join a call.", cx);
@@ -386,6 +436,7 @@ impl CallService {
         self.microphone_muted = microphone_muted;
         self.error = None;
         self.session_cookie = Some(cookie);
+        self.active_account = Some(account);
         self.session = Some(session);
 
         if let Some(audio) = &audio {
@@ -602,6 +653,8 @@ impl CallService {
         self.microphone_muted = false;
         self.stop_audio_playback(cx);
         self.generation = self.generation.wrapping_add(1);
+        self.active_account = None;
+        self.session_cookie = None;
         self.snapshot = CallSnapshot::default();
         self.remote_previews.clear();
         self.error = None;
@@ -635,6 +688,8 @@ impl CallService {
             }
             CallEvent::Room(RoomEvent::Left) => {
                 self.snapshot = CallSnapshot::default();
+                self.active_account = None;
+                self.session_cookie = None;
                 self.session = None;
                 self.frames_task = None;
                 self.audio_frames_task = None;
@@ -664,6 +719,7 @@ impl CallService {
                 self.snapshot.peers.clear();
                 self.snapshot.relay = false;
                 self.snapshot.video_degraded = false;
+                self.active_account = None;
                 self.session = None;
                 self.frames_task = None;
                 self.audio_frames_task = None;
@@ -674,6 +730,7 @@ impl CallService {
                 self.remote_previews.clear();
                 self.stop_audio_playback(cx);
                 let cookie = self.session_cookie.clone();
+                self.session_cookie = None;
                 self.load_rooms(cookie, cx);
                 cx.notify();
             }
@@ -704,5 +761,26 @@ impl Drop for CallService {
         if let Some(session) = self.session.take() {
             let _ = session.leave();
         }
+    }
+}
+
+fn account_call_blocked(
+    session_active: bool,
+    owner_account_id: Option<&str>,
+    account_id: Option<&str>,
+) -> bool {
+    session_active && owner_account_id != account_id
+}
+
+#[cfg(test)]
+mod tests {
+    use super::account_call_blocked;
+
+    #[test]
+    fn active_call_blocks_other_accounts_only() {
+        assert!(!account_call_blocked(false, Some("a"), Some("b")));
+        assert!(!account_call_blocked(true, Some("a"), Some("a")));
+        assert!(account_call_blocked(true, Some("a"), Some("b")));
+        assert!(account_call_blocked(true, Some("a"), None));
     }
 }
