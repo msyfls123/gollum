@@ -8,6 +8,7 @@ use rtc::media_stream::MediaStreamTrack;
 use rtc::peer_connection::configuration::interceptor_registry::register_default_interceptors;
 use rtc::peer_connection::configuration::media_engine::{MIME_TYPE_OPUS, MIME_TYPE_VP8, MediaEngine};
 use rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
+use rtc::statistics::stats::RTCQualityLimitationReason;
 use rtc::rtp_transceiver::rtp_sender::{
     RTCRtpCodec, RTCRtpCodecParameters, RTCRtpCodingParameters, RTCRtpEncodingParameters,
     RtpCodecKind,
@@ -489,6 +490,27 @@ impl WebRtcPeer {
         self.video.is_some()
     }
 
+    /// Updates the local video sender's maximum encoding bitrate. This is a
+    /// no-op when no local video track is registered.
+    pub async fn set_video_max_bitrate(&mut self, bitrate_bps: u32) -> Result<(), MediaError> {
+        let Some(video) = self.video.as_ref() else {
+            return Ok(());
+        };
+        let mut parameters = video
+            .sender
+            .get_parameters()
+            .await
+            .map_err(map_webrtc_error)?;
+        if let Some(encoding) = parameters.encodings.first_mut() {
+            encoding.max_bitrate = bitrate_bps;
+        }
+        video
+            .sender
+            .set_parameters(parameters, None)
+            .await
+            .map_err(map_webrtc_error)
+    }
+
     /// Registers the single local Opus audio track. Calling this twice is a no-op.
     pub async fn add_audio_track(&mut self) -> Result<(), MediaError> {
         if self.audio.is_some() {
@@ -817,6 +839,8 @@ fn stats_from_report(report: &RTCStatsReport) -> PeerStats {
             frames_sent: stream.frames_sent,
             frames_per_second: stream.frames_per_second,
             target_bitrate: stream.target_bitrate,
+            quality_limitation_bandwidth: stream.quality_limitation_reason
+                == RTCQualityLimitationReason::Bandwidth,
         });
     let outbound_audio = report
         .outbound_rtp_streams()
@@ -1202,5 +1226,27 @@ mod tests {
 
         offerer.close().await;
         answerer.close().await;
+    }
+
+    #[tokio::test]
+    async fn video_sender_max_bitrate_updates_parameters() {
+        let (events_tx, _events_rx) = mpsc::unbounded_channel();
+        let mut peer = WebRtcPeer::connect(WebRtcConfig::loopback(Vec::new()), events_tx)
+            .await
+            .expect("peer");
+        peer.add_video_track().await.expect("video track");
+        peer.set_video_max_bitrate(321_000)
+            .await
+            .expect("set max bitrate");
+        let parameters = peer
+            .video
+            .as_ref()
+            .expect("video")
+            .sender
+            .get_parameters()
+            .await
+            .expect("parameters");
+        assert_eq!(parameters.encodings[0].max_bitrate, 321_000);
+        peer.close().await;
     }
 }

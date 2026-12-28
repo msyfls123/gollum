@@ -227,6 +227,9 @@ pub struct OutboundVideoStats {
     pub frames_sent: u32,
     pub frames_per_second: f64,
     pub target_bitrate: f64,
+    /// True when the encoder reports bandwidth as the current quality
+    /// limitation reason.
+    pub quality_limitation_bandwidth: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

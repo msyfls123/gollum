@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gollum_auth::auth::SessionCookie;
 use gollum_media::audio::{AUDIO_FRAME_DURATION, AudioFrame, RemoteAudioMixer, RemoteAudioPacket};
@@ -27,11 +27,15 @@ use gollum_media::codec::{OpusAudioEncoder, Vp8Encoder};
 use gollum_media::core::{
     EncodedAudioFrame, EncodedVideoFrame, MediaError, VideoCodec, VideoEncodingConfig, VideoFrame,
 };
+use gollum_media::pipeline::scale_frame_to_short_side;
 use gollum_media::webrtc::{
     IceCandidateInit as MediaIceCandidateInit, IceConnectionState, IceServerConfig, MediaKind,
     PeerConnectionState, PeerStats, SignalingState, WebRtcConfig, WebRtcEvent, WebRtcPeer,
 };
-use gollum_room_protocol::{IceCandidateInit as ProtocolIceCandidateInit, SignalData};
+use gollum_room_protocol::{
+    IceCandidateInit as ProtocolIceCandidateInit, QualityMode, QualityPolicy, QualityResolution,
+    SignalData,
+};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
@@ -60,6 +64,26 @@ pub const DEFAULT_AUDIO_BITRATE_BPS: u32 = 32_000;
 /// Minimum video bitrate retained while audio is active and bandwidth is
 /// constrained (before video is paused entirely).
 pub const AUDIO_PRIORITY_VIDEO_FLOOR_BPS: u32 = 150_000;
+
+/// Forced/adaptive 480p short-side limit.
+pub const QUALITY_RESOLUTION_480P: u32 = 480;
+/// Default 720p short-side limit.
+pub const QUALITY_RESOLUTION_720P: u32 = 720;
+/// Sender bitrate cap for forced/adaptive 480p.
+pub const QUALITY_BITRATE_480P_BPS: u32 = 800_000;
+/// Sender bitrate cap for 720p.
+pub const QUALITY_BITRATE_720P_BPS: u32 = 1_500_000;
+/// Adaptive quality thresholds aligned with the web client.
+const ADAPTIVE_LOW_BITRATE_BPS: f64 = 900_000.0;
+const ADAPTIVE_HIGH_BITRATE_BPS: f64 = 1_200_000.0;
+const ADAPTIVE_DOWNGRADE_POLLS: u8 = 2;
+const ADAPTIVE_UPGRADE_POLLS: u8 = 3;
+/// Refresh TURN credentials this long before they expire.
+const TURN_REFRESH_MARGIN: Duration = Duration::from_secs(5 * 60);
+/// Retry interval after a failed TURN credential refresh.
+const TURN_REFRESH_RETRY: Duration = Duration::from_secs(60);
+/// How often the actor checks whether TURN credentials are due for refresh.
+const TURN_REFRESH_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Remote receiver packet-loss fraction above which video is degraded to
 /// protect audio.
@@ -173,6 +197,9 @@ pub struct CallSnapshot {
     /// True while video is reduced or paused to keep audio reliable under
     /// limited bandwidth.
     pub video_degraded: bool,
+    /// Effective local video short-side limit after applying the quality
+    /// policy (480 or 720).
+    pub video_resolution_limit: u32,
     pub notice: Option<String>,
 }
 
@@ -205,6 +232,10 @@ enum CallCommand {
     SendChat {
         text: String,
     },
+    SetAdmin {
+        user_id: String,
+    },
+    CloseRoom,
     SetLocalVideo(bool),
     SetLocalAudio(bool),
     SetMicrophoneMuted(bool),
@@ -285,6 +316,7 @@ impl CallMediaSession {
         let bitrate_bps = config.video_bitrate_bps;
         let audio_bitrate_bps = config.audio_bitrate_bps;
         let video_bitrate_limit = Arc::new(AtomicU32::new(bitrate_bps.max(1)));
+        let video_resolution_limit = Arc::new(AtomicU32::new(QUALITY_RESOLUTION_720P));
         let video_paused = Arc::new(AtomicBool::new(false));
         let microphone_muted = Arc::new(AtomicBool::new(false));
         let (raw_tx, raw_rx) = std::sync::mpsc::sync_channel::<VideoFrame>(1);
@@ -294,6 +326,7 @@ impl CallMediaSession {
             bitrate_bps,
             Arc::clone(&keyframe_request),
             Arc::clone(&video_bitrate_limit),
+            Arc::clone(&video_resolution_limit),
             Arc::clone(&video_paused),
         );
         let frame_sink = Some(VideoFrameSink {
@@ -320,7 +353,10 @@ impl CallMediaSession {
             http,
             events: event_tx,
             state_tx,
-            snapshot: CallSnapshot::default(),
+            snapshot: CallSnapshot {
+                video_resolution_limit: QUALITY_RESOLUTION_720P,
+                ..Default::default()
+            },
             peers: BTreeMap::new(),
             orphan_candidates: HashMap::new(),
             ice_servers: Vec::new(),
@@ -335,8 +371,12 @@ impl CallMediaSession {
             remote_videos: BTreeMap::new(),
             audio_mixer_tx,
             video_bitrate_limit,
+            video_resolution_limit,
+            video_sender_max_bitrate: bitrate_bps.max(1),
             video_paused,
             video_policy: AudioPriorityPolicy::new(bitrate_bps.max(1)),
+            quality_policy: VideoQualityController::new(bitrate_bps.max(1)),
+            turn_refresh_at: None,
         };
         let task = runtime.spawn(actor.run(
             command_rx,
@@ -394,6 +434,30 @@ impl CallMediaSession {
         let text = validate_chat_text(&text)?;
         self.commands
             .send(CallCommand::SendChat { text })
+            .map_err(|_| RoomError::Closed)
+    }
+
+    /// Transfers room admin to `user_id` (admin-only, enforced by the server).
+    pub fn set_admin(&self, user_id: impl Into<String>) -> Result<(), RoomError> {
+        let user_id = user_id.into();
+        let user_id = user_id.trim();
+        if user_id.is_empty() {
+            return Err(RoomError::InvalidInput(
+                "User id cannot be empty".to_string(),
+            ));
+        }
+        self.commands
+            .send(CallCommand::SetAdmin {
+                user_id: user_id.to_string(),
+            })
+            .map_err(|_| RoomError::Closed)
+    }
+
+    /// Asks the server to close the current room (admin-only, enforced by the
+    /// server). The room-closed event cleans up the session.
+    pub fn close_room(&self) -> Result<(), RoomError> {
+        self.commands
+            .send(CallCommand::CloseRoom)
             .map_err(|_| RoomError::Closed)
     }
 
@@ -536,6 +600,7 @@ struct PeerEntry {
     local_audio: bool,
     ice_restart_pending: bool,
     renegotiate_pending: bool,
+    video_max_bitrate: Option<u32>,
     stats: Option<PeerStats>,
     remote_packets_received: u64,
 }
@@ -561,8 +626,12 @@ struct MediaActor {
     remote_videos: BTreeMap<String, Arc<VideoFrame>>,
     audio_mixer_tx: mpsc::UnboundedSender<AudioMixerCommand>,
     video_bitrate_limit: Arc<AtomicU32>,
+    video_resolution_limit: Arc<AtomicU32>,
+    video_sender_max_bitrate: u32,
     video_paused: Arc<AtomicBool>,
     video_policy: AudioPriorityPolicy,
+    quality_policy: VideoQualityController,
+    turn_refresh_at: Option<tokio::time::Instant>,
 }
 
 impl MediaActor {
@@ -628,6 +697,8 @@ impl MediaActor {
             .max(Duration::from_millis(10));
         let mut stats_interval = tokio::time::interval(interval);
         stats_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut turn_refresh_interval = tokio::time::interval(TURN_REFRESH_CHECK_INTERVAL);
+        turn_refresh_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut encoded_open = true;
         let mut encoded_audio_open = true;
 
@@ -655,6 +726,16 @@ impl MediaActor {
                         Some(CallCommand::Leave) => self.handle_leave_command().await,
                         Some(CallCommand::SendChat { text }) => {
                             if let Err(error) = self.room.send_chat(text).await {
+                                self.emit(CallEvent::Room(RoomEvent::Error(error)));
+                            }
+                        }
+                        Some(CallCommand::SetAdmin { user_id }) => {
+                            if let Err(error) = self.room.set_admin(user_id).await {
+                                self.emit(CallEvent::Room(RoomEvent::Error(error)));
+                            }
+                        }
+                        Some(CallCommand::CloseRoom) => {
+                            if let Err(error) = self.room.close_room().await {
                                 self.emit(CallEvent::Room(RoomEvent::Error(error)));
                             }
                         }
@@ -707,6 +788,7 @@ impl MediaActor {
                     }
                 }
                 _ = stats_interval.tick() => self.poll_stats().await,
+                _ = turn_refresh_interval.tick() => self.maybe_refresh_turn_credentials().await,
             }
         }
     }
@@ -729,11 +811,17 @@ impl MediaActor {
         self.orphan_candidates.clear();
         self.last_reported_relay = false;
         self.snapshot = CallSnapshot::default();
+        self.snapshot.video_resolution_limit = QUALITY_RESOLUTION_720P;
         self.microphone_muted.store(false, Ordering::Relaxed);
         self.video_policy = AudioPriorityPolicy::new(self.config.video_bitrate_bps.max(1));
+        self.quality_policy = VideoQualityController::new(self.config.video_bitrate_bps.max(1));
         self.video_bitrate_limit
             .store(self.config.video_bitrate_bps.max(1), Ordering::Relaxed);
+        self.video_resolution_limit
+            .store(QUALITY_RESOLUTION_720P, Ordering::Relaxed);
+        self.video_sender_max_bitrate = self.config.video_bitrate_bps.max(1);
         self.video_paused.store(false, Ordering::Relaxed);
+        self.turn_refresh_at = None;
         self.publish_snapshot();
 
         self.ice_servers = self.fetch_ice_servers().await;
@@ -744,25 +832,60 @@ impl MediaActor {
 
     async fn fetch_ice_servers(&mut self) -> Vec<IceServerConfig> {
         if let Some(servers) = &self.config.ice_servers_override {
+            self.turn_refresh_at = None;
             return servers.clone();
         }
         match self.http.turn_credentials().await {
             Ok(credentials) => {
-                let mut servers = default_ice_servers();
-                for server in credentials.ice_servers {
-                    servers.push(IceServerConfig {
-                        urls: server.urls,
-                        username: server.username,
-                        credential: server.credential,
-                    });
-                }
-                servers
+                self.ice_servers_from_credentials(&credentials);
+                self.turn_refresh_at = turn_refresh_delay(credentials.expires_at, unix_now_secs())
+                    .map(|delay| tokio::time::Instant::now() + delay);
+                self.ice_servers.clone()
             }
             Err(_) => {
+                self.turn_refresh_at = None;
                 self.set_notice(
                     "TURN credentials are unavailable. Using default STUN servers.".to_string(),
                 );
                 default_ice_servers()
+            }
+        }
+    }
+
+    fn ice_servers_from_credentials(
+        &mut self,
+        credentials: &gollum_room_protocol::TurnCredentials,
+    ) {
+        let mut servers = default_ice_servers();
+        for server in &credentials.ice_servers {
+            servers.push(IceServerConfig {
+                urls: server.urls.clone(),
+                username: server.username.clone(),
+                credential: server.credential.clone(),
+            });
+        }
+        self.ice_servers = servers;
+    }
+
+    async fn maybe_refresh_turn_credentials(&mut self) {
+        let Some(deadline) = self.turn_refresh_at else {
+            return;
+        };
+        if tokio::time::Instant::now() < deadline {
+            return;
+        }
+        if self.config.ice_servers_override.is_some() {
+            self.turn_refresh_at = None;
+            return;
+        }
+        match self.http.turn_credentials().await {
+            Ok(credentials) => {
+                self.ice_servers_from_credentials(&credentials);
+                self.turn_refresh_at = turn_refresh_delay(credentials.expires_at, unix_now_secs())
+                    .map(|delay| tokio::time::Instant::now() + delay);
+            }
+            Err(_) => {
+                self.turn_refresh_at = Some(tokio::time::Instant::now() + TURN_REFRESH_RETRY);
             }
         }
     }
@@ -801,7 +924,7 @@ impl MediaActor {
         self.local_audio = enabled;
         if changed {
             self.send_media_state().await;
-            self.apply_audio_priority_policy();
+            self.apply_video_limits().await;
         }
         if !enabled {
             return;
@@ -861,6 +984,7 @@ impl MediaActor {
                     entry.local_video = true;
                 }
                 self.request_keyframe();
+                self.apply_sender_bitrates().await;
                 self.sync_peer_snapshots();
                 self.publish_snapshot();
                 self.renegotiate_peer(user_id).await;
@@ -907,6 +1031,7 @@ impl MediaActor {
         self.last_reported_relay = false;
         self.snapshot.relay = false;
         self.snapshot.video_degraded = false;
+        self.turn_refresh_at = None;
         let _ = self.audio_mixer_tx.send(AudioMixerCommand::Clear);
         self.publish_snapshot();
         if let Err(error) = self.room.leave().await {
@@ -951,11 +1076,15 @@ impl MediaActor {
                 self.cleanup_offline_peers().await;
                 self.send_media_state().await;
             }
+            RoomEvent::QualityPolicy(_) => {
+                self.apply_video_limits().await;
+            }
             RoomEvent::Left | RoomEvent::RoomClosed { .. } => {
                 self.cleanup_all_peers().await;
                 self.orphan_candidates.clear();
                 self.last_reported_relay = false;
                 self.snapshot.relay = false;
+                self.turn_refresh_at = None;
             }
             RoomEvent::ConnectionState(ConnectionState::Closed | ConnectionState::Idle) => {
                 self.cleanup_all_peers().await;
@@ -1132,6 +1261,7 @@ impl MediaActor {
             local_audio: false,
             ice_restart_pending: false,
             renegotiate_pending: false,
+            video_max_bitrate: None,
             stats: None,
             remote_packets_received: 0,
         })
@@ -1140,7 +1270,12 @@ impl MediaActor {
     async fn prepare_offerer_media(&self, entry: &mut PeerEntry) -> Result<(), MediaError> {
         if self.local_video {
             entry.peer.add_video_track().await?;
+            entry
+                .peer
+                .set_video_max_bitrate(self.video_sender_max_bitrate)
+                .await?;
             entry.local_video = true;
+            entry.video_max_bitrate = Some(self.video_sender_max_bitrate);
         } else {
             entry
                 .peer
@@ -1295,6 +1430,7 @@ impl MediaActor {
             }
         }
 
+        self.apply_sender_bitrates().await;
         self.flush_pending_candidates(user_id).await;
         let answer = match self.peers.get_mut(user_id) {
             Some(entry) => entry.peer.create_answer().await,
@@ -1593,11 +1729,53 @@ impl MediaActor {
         }
         self.sync_peer_snapshots();
         self.update_relay_state().await;
-        self.apply_audio_priority_policy();
+        self.apply_video_limits().await;
         self.publish_snapshot();
     }
 
-    fn apply_audio_priority_policy(&mut self) {
+    async fn apply_video_limits(&mut self) {
+        let mut bandwidth_low = false;
+        let mut bandwidth_high = false;
+        for entry in self.peers.values() {
+            let Some(stats) = entry.stats.as_ref() else {
+                continue;
+            };
+            let bandwidth_limited = stats
+                .outbound_video
+                .as_ref()
+                .is_some_and(|video| video.quality_limitation_bandwidth);
+            if bandwidth_limited {
+                bandwidth_low = true;
+            }
+            let Some(rate) = stats
+                .selected_pair
+                .as_ref()
+                .map(|pair| pair.available_outgoing_bitrate)
+                .filter(|rate| *rate > 0.0)
+            else {
+                continue;
+            };
+            if rate < ADAPTIVE_LOW_BITRATE_BPS || bandwidth_limited {
+                bandwidth_low = true;
+            } else if rate >= ADAPTIVE_HIGH_BITRATE_BPS {
+                bandwidth_high = true;
+            }
+        }
+        let quality = self.quality_policy.update(
+            self.snapshot.room.quality.as_ref(),
+            bandwidth_low,
+            bandwidth_high,
+        );
+        let previous_resolution = self
+            .video_resolution_limit
+            .swap(quality.resolution_limit, Ordering::Relaxed);
+        if previous_resolution != quality.resolution_limit {
+            self.request_keyframe();
+        }
+        if self.snapshot.video_resolution_limit != quality.resolution_limit {
+            self.snapshot.video_resolution_limit = quality.resolution_limit;
+        }
+
         let congested = self
             .peers
             .values()
@@ -1608,6 +1786,36 @@ impl MediaActor {
         self.video_paused.store(decision.pause_video, Ordering::Relaxed);
         if self.snapshot.video_degraded != decision.degraded {
             self.snapshot.video_degraded = decision.degraded;
+        }
+
+        let sender_bitrate = quality
+            .bitrate_limit_bps
+            .min(decision.bitrate_limit_bps.max(1));
+        self.video_sender_max_bitrate = sender_bitrate;
+        self.apply_sender_bitrates().await;
+    }
+
+    async fn apply_sender_bitrates(&mut self) {
+        let target = self.video_sender_max_bitrate;
+        let user_ids: Vec<String> = self
+            .peers
+            .iter()
+            .filter(|(_, entry)| entry.local_video && entry.video_max_bitrate != Some(target))
+            .map(|(user_id, _)| user_id.clone())
+            .collect();
+        for user_id in user_ids {
+            let result = match self.peers.get_mut(&user_id) {
+                Some(entry) => entry.peer.set_video_max_bitrate(target).await,
+                None => continue,
+            };
+            match result {
+                Ok(()) => {
+                    if let Some(entry) = self.peers.get_mut(&user_id) {
+                        entry.video_max_bitrate = Some(target);
+                    }
+                }
+                Err(error) => self.emit(CallEvent::MediaError(error)),
+            }
         }
     }
 
@@ -1805,6 +2013,7 @@ fn spawn_encoder_worker(
     max_bitrate_bps: u32,
     keyframe_request: Arc<AtomicBool>,
     video_bitrate_limit: Arc<AtomicU32>,
+    video_resolution_limit: Arc<AtomicU32>,
     video_paused: Arc<AtomicBool>,
 ) {
     let _ = std::thread::Builder::new()
@@ -1816,13 +2025,19 @@ fn spawn_encoder_worker(
             let mut was_paused = false;
             let mut last_micros: Option<u64> = None;
             let mut average_delta_micros: Option<f64> = None;
-            while let Ok(frame) = raw_rx.recv() {
-                if encoder.is_none() {
-                    base_bitrate = bitrate_for_format(
-                        frame.width,
-                        frame.height,
-                        max_bitrate_bps,
-                    );
+            while let Ok(raw_frame) = raw_rx.recv() {
+                let paused = video_paused.load(Ordering::Relaxed);
+                if paused {
+                    was_paused = true;
+                    continue;
+                }
+                let resolution_limit = video_resolution_limit.load(Ordering::Relaxed).max(1);
+                let frame = scale_frame_to_short_side(&raw_frame, resolution_limit);
+                let resolution_changed = encoder.as_ref().is_some_and(|active| {
+                    active.width() != frame.width || active.height() != frame.height
+                });
+                if encoder.is_none() || resolution_changed {
+                    base_bitrate = bitrate_for_format(frame.width, frame.height, max_bitrate_bps);
                     let limit = video_bitrate_limit.load(Ordering::Relaxed).max(1);
                     active_bitrate = base_bitrate.min(limit);
                     let config = VideoEncodingConfig {
@@ -1833,7 +2048,10 @@ fn spawn_encoder_worker(
                         bitrate_bps: active_bitrate,
                     };
                     match Vp8Encoder::new(config) {
-                        Ok(active) => encoder = Some(active),
+                        Ok(active) => {
+                            encoder = Some(active);
+                            was_paused = false;
+                        }
                         Err(error) => {
                             let _ = out.blocking_send(EncoderOutput::Error(error));
                             return;
@@ -1853,11 +2071,6 @@ fn spawn_encoder_worker(
                     }
                     active.request_keyframe();
                 }
-                let paused = video_paused.load(Ordering::Relaxed);
-                if paused {
-                    was_paused = true;
-                    continue;
-                }
                 if was_paused {
                     was_paused = false;
                     active.request_keyframe();
@@ -1869,9 +2082,6 @@ fn spawn_encoder_worker(
                 {
                     let _ = out.blocking_send(EncoderOutput::Error(error));
                     return;
-                }
-                if frame.width != active.width() || frame.height != active.height() {
-                    continue;
                 }
                 if keyframe_request.swap(false, Ordering::Relaxed) {
                     active.request_keyframe();
@@ -1966,6 +2176,114 @@ async fn remote_audio_mixer_loop(
                     break;
                 }
             }
+        }
+    }
+}
+
+fn unix_now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn turn_refresh_delay(expires_at: i64, now_unix: i64) -> Option<Duration> {
+    let refresh_at = expires_at.checked_sub(TURN_REFRESH_MARGIN.as_secs() as i64)?;
+    if refresh_at <= now_unix {
+        return None;
+    }
+    Some(Duration::from_secs((refresh_at - now_unix) as u64))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct QualityDecision {
+    resolution_limit: u32,
+    bitrate_limit_bps: u32,
+}
+
+/// Applies forced 480p/720p and adaptive 720p–480p quality policies. Forced
+/// policies take precedence and reset adaptive counters; adaptive downgrades
+/// after consecutive low-bandwidth polls and upgrades after consecutive
+/// healthy polls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct VideoQualityController {
+    max_bitrate_bps: u32,
+    downgraded: bool,
+    low_polls: u8,
+    high_polls: u8,
+}
+
+impl VideoQualityController {
+    fn new(max_bitrate_bps: u32) -> Self {
+        Self {
+            max_bitrate_bps: max_bitrate_bps.max(1),
+            downgraded: false,
+            low_polls: 0,
+            high_polls: 0,
+        }
+    }
+
+    fn update(
+        &mut self,
+        policy: Option<&QualityPolicy>,
+        bandwidth_low: bool,
+        bandwidth_high: bool,
+    ) -> QualityDecision {
+        let resolution = match policy {
+            Some(policy) if policy.mode == QualityMode::Forced => {
+                self.downgraded = false;
+                self.low_polls = 0;
+                self.high_polls = 0;
+                policy.max_resolution
+            }
+            Some(policy) if policy.mode == QualityMode::Adaptive => {
+                if policy.max_resolution == QualityResolution::P480 {
+                    self.downgraded = true;
+                    self.low_polls = 0;
+                    self.high_polls = 0;
+                    QualityResolution::P480
+                } else {
+                    if bandwidth_low {
+                        self.low_polls = self.low_polls.saturating_add(1);
+                        self.high_polls = 0;
+                        if self.low_polls >= ADAPTIVE_DOWNGRADE_POLLS {
+                            self.downgraded = true;
+                        }
+                    } else if bandwidth_high {
+                        self.low_polls = 0;
+                        self.high_polls = self.high_polls.saturating_add(1);
+                        if self.downgraded && self.high_polls >= ADAPTIVE_UPGRADE_POLLS {
+                            self.downgraded = false;
+                        }
+                    } else {
+                        self.low_polls = 0;
+                        self.high_polls = 0;
+                    }
+                    if self.downgraded {
+                        QualityResolution::P480
+                    } else {
+                        QualityResolution::P720
+                    }
+                }
+            }
+            _ => {
+                self.downgraded = false;
+                self.low_polls = 0;
+                self.high_polls = 0;
+                QualityResolution::P720
+            }
+        };
+        self.decision_for(resolution)
+    }
+
+    fn decision_for(&self, resolution: QualityResolution) -> QualityDecision {
+        let (resolution_limit, target_bitrate) = match resolution {
+            QualityResolution::P480 => (QUALITY_RESOLUTION_480P, QUALITY_BITRATE_480P_BPS),
+            QualityResolution::P720 => (QUALITY_RESOLUTION_720P, QUALITY_BITRATE_720P_BPS),
+        };
+        QualityDecision {
+            resolution_limit,
+            bitrate_limit_bps: target_bitrate.min(self.max_bitrate_bps),
         }
     }
 }
@@ -2266,5 +2584,83 @@ mod tests {
         stats.selected_pair.as_mut().expect("pair").available_outgoing_bitrate =
             CONGESTION_MIN_AVAILABLE_BITRATE_BPS + 1.0;
         assert!(!peer_is_congested(&stats));
+    }
+
+    fn quality_policy(mode: QualityMode, max_resolution: QualityResolution) -> QualityPolicy {
+        QualityPolicy {
+            mode,
+            max_resolution,
+            reason: gollum_room_protocol::QualityPolicyReason::Default,
+            relay_count: 0,
+            max_participants: 4,
+        }
+    }
+
+    #[test]
+    fn quality_policy_forces_and_adapts_resolution() {
+        let mut controller = VideoQualityController::new(DEFAULT_VIDEO_BITRATE_BPS);
+        let forced_480 = quality_policy(QualityMode::Forced, QualityResolution::P480);
+        let decision = controller.update(Some(&forced_480), false, false);
+        assert_eq!(decision.resolution_limit, QUALITY_RESOLUTION_480P);
+        assert_eq!(decision.bitrate_limit_bps, QUALITY_BITRATE_480P_BPS);
+
+        let staged = quality_policy(QualityMode::Forced, QualityResolution::P720);
+        let decision = controller.update(Some(&staged), false, false);
+        assert_eq!(decision.resolution_limit, QUALITY_RESOLUTION_720P);
+        assert_eq!(decision.bitrate_limit_bps, QUALITY_BITRATE_720P_BPS);
+
+        let adaptive = quality_policy(QualityMode::Adaptive, QualityResolution::P720);
+        assert_eq!(
+            controller.update(Some(&adaptive), true, false).resolution_limit,
+            QUALITY_RESOLUTION_720P
+        );
+        let downgraded = controller.update(Some(&adaptive), true, false);
+        assert_eq!(downgraded.resolution_limit, QUALITY_RESOLUTION_480P);
+        assert_eq!(downgraded.bitrate_limit_bps, QUALITY_BITRATE_480P_BPS);
+
+        assert_eq!(
+            controller.update(Some(&adaptive), false, true).resolution_limit,
+            QUALITY_RESOLUTION_480P
+        );
+        assert_eq!(
+            controller.update(Some(&adaptive), false, true).resolution_limit,
+            QUALITY_RESOLUTION_480P
+        );
+        let restored = controller.update(Some(&adaptive), false, true);
+        assert_eq!(restored.resolution_limit, QUALITY_RESOLUTION_720P);
+        assert_eq!(restored.bitrate_limit_bps, QUALITY_BITRATE_720P_BPS);
+
+        let reset = controller.update(None, false, false);
+        assert_eq!(reset.resolution_limit, QUALITY_RESOLUTION_720P);
+    }
+
+    #[test]
+    fn adaptive_quality_policy_never_exceeds_its_max_resolution() {
+        let mut controller = VideoQualityController::new(DEFAULT_VIDEO_BITRATE_BPS);
+        let adaptive_480 = quality_policy(QualityMode::Adaptive, QualityResolution::P480);
+        for _ in 0..ADAPTIVE_UPGRADE_POLLS + 1 {
+            let decision = controller.update(Some(&adaptive_480), false, true);
+            assert_eq!(decision.resolution_limit, QUALITY_RESOLUTION_480P);
+            assert_eq!(decision.bitrate_limit_bps, QUALITY_BITRATE_480P_BPS);
+        }
+    }
+
+    #[test]
+    fn quality_policy_respects_configured_max_bitrate() {
+        let mut controller = VideoQualityController::new(300_000);
+        let forced_720 = quality_policy(QualityMode::Forced, QualityResolution::P720);
+        let decision = controller.update(Some(&forced_720), false, false);
+        assert_eq!(decision.resolution_limit, QUALITY_RESOLUTION_720P);
+        assert_eq!(decision.bitrate_limit_bps, 300_000);
+    }
+
+    #[test]
+    fn turn_refresh_delay_schedules_before_expiry() {
+        assert_eq!(
+            turn_refresh_delay(1_000, 100),
+            Some(Duration::from_secs(600))
+        );
+        assert_eq!(turn_refresh_delay(1_000, 700), None);
+        assert_eq!(turn_refresh_delay(1_000, 701), None);
     }
 }

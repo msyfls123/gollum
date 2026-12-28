@@ -8,11 +8,12 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use gpui::{AppContext as _, Context, RenderImage, Task};
+use gpui::{AppContext as _, Context, EventEmitter, RenderImage, Task};
 use tokio::sync::broadcast;
 
 use gollum_call::{
-    CallEvent, CallMediaConfig, CallMediaSession, CallSnapshot, ConnectionState, RoomEvent,
+    CallEvent, CallMediaConfig, CallMediaSession, CallSnapshot, ConnectionState, RoomClientConfig,
+    RoomEvent, RoomHttpClient, gollum_room_protocol::{CreateRoomRequest, RoomSummary},
 };
 
 use crate::auth::SessionCookie;
@@ -30,6 +31,18 @@ fn call_runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
+/// Events emitted by [`CallService`] for views to react to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallServiceEvent {
+    /// A room was created from the lobby; the view should join it.
+    RoomCreated {
+        room_id: String,
+        password: Option<String>,
+    },
+}
+
+impl EventEmitter<CallServiceEvent> for CallService {}
+
 /// Application-wide CallRoom state shared by all windows.
 pub struct CallService {
     relay_only: bool,
@@ -39,6 +52,15 @@ pub struct CallService {
     snapshot: CallSnapshot,
     remote_previews: BTreeMap<String, Arc<RenderImage>>,
     error: Option<String>,
+    rooms: Vec<RoomSummary>,
+    rooms_loading: bool,
+    rooms_error: Option<String>,
+    rooms_generation: u64,
+    creating_room: bool,
+    create_room_error: Option<String>,
+    rooms_task: Option<Task<()>>,
+    create_task: Option<Task<()>>,
+    session_cookie: Option<SessionCookie>,
     session: Option<CallMediaSession>,
     generation: u64,
     state_task: Option<Task<()>>,
@@ -59,6 +81,15 @@ impl CallService {
             snapshot: CallSnapshot::default(),
             remote_previews: BTreeMap::new(),
             error: None,
+            rooms: Vec::new(),
+            rooms_loading: false,
+            rooms_error: None,
+            rooms_generation: 0,
+            creating_room: false,
+            create_room_error: None,
+            rooms_task: None,
+            create_task: None,
+            session_cookie: None,
             session: None,
             generation: 0,
             state_task: None,
@@ -100,6 +131,177 @@ impl CallService {
 
     pub fn connection(&self) -> ConnectionState {
         self.snapshot.room.connection
+    }
+
+    pub fn rooms(&self) -> &[RoomSummary] {
+        &self.rooms
+    }
+
+    pub fn rooms_loading(&self) -> bool {
+        self.rooms_loading
+    }
+
+    pub fn rooms_error(&self) -> Option<&str> {
+        self.rooms_error.as_deref()
+    }
+
+    pub fn creating_room(&self) -> bool {
+        self.creating_room
+    }
+
+    pub fn create_room_error(&self) -> Option<&str> {
+        self.create_room_error.as_deref()
+    }
+
+    /// Loads the active room list from the dashboard.
+    pub fn load_rooms(&mut self, cookie: Option<SessionCookie>, cx: &mut Context<Self>) {
+        if self.rooms_loading {
+            return;
+        }
+        let Some(cookie) = cookie else {
+            self.rooms_error = Some("Sign in to view rooms.".to_string());
+            cx.notify();
+            return;
+        };
+        let client = match RoomHttpClient::new(RoomClientConfig::production(Some(cookie))) {
+            Ok(client) => client,
+            Err(error) => {
+                self.rooms_error = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        self.rooms_loading = true;
+        self.rooms_error = None;
+        self.rooms_generation = self.rooms_generation.wrapping_add(1);
+        let generation = self.rooms_generation;
+        cx.notify();
+        let handle = call_runtime().spawn(async move { client.list_rooms().await });
+        let task = cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            let _ = this.update(cx, |service, cx| {
+                if service.rooms_generation != generation {
+                    return;
+                }
+                service.rooms_loading = false;
+                match result {
+                    Ok(Ok(rooms)) => {
+                        service.rooms = rooms;
+                        service.rooms_error = None;
+                    }
+                    Ok(Err(error)) => service.rooms_error = Some(error.to_string()),
+                    Err(error) => {
+                        service.rooms_error = Some(format!("Unable to load rooms: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.rooms_task = Some(task);
+    }
+
+    /// Creates a room and emits [`CallServiceEvent::RoomCreated`] on success so
+    /// the view can join it. Validation failures are stored in
+    /// `create_room_error`.
+    pub fn create_room(
+        &mut self,
+        name: String,
+        max_participants: u32,
+        password: Option<String>,
+        cookie: Option<SessionCookie>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let name = name.trim().to_string();
+        if name.is_empty() || name.chars().count() > 50 {
+            return self.fail_create_room("Room name must be 1-50 characters.", cx);
+        }
+        if !(2..=4).contains(&max_participants) {
+            return self.fail_create_room(
+                "Room capacity must be between 2 and 4 participants.",
+                cx,
+            );
+        }
+        let password = password
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        if let Some(password) = &password
+            && !(4..=64).contains(&password.chars().count())
+        {
+            return self.fail_create_room("Room password must be 4-64 characters.", cx);
+        }
+        if self.creating_room {
+            return self.fail_create_room("A room is already being created.", cx);
+        }
+        let Some(cookie) = cookie else {
+            return self.fail_create_room("Sign in to create a room.", cx);
+        };
+        let client = match RoomHttpClient::new(RoomClientConfig::production(Some(cookie))) {
+            Ok(client) => client,
+            Err(error) => return self.fail_create_room(&error.to_string(), cx),
+        };
+        self.creating_room = true;
+        self.create_room_error = None;
+        cx.notify();
+        let request = CreateRoomRequest {
+            name,
+            max_participants,
+            password: password.clone(),
+        };
+        let join_password = password;
+        let handle = call_runtime().spawn(async move { client.create_room(&request).await });
+        let task = cx.spawn(async move |this, cx| {
+            let result = handle.await;
+            let _ = this.update(cx, |service, cx| {
+                service.creating_room = false;
+                match result {
+                    Ok(Ok(response)) => {
+                        service.create_room_error = None;
+                        service.rooms.retain(|room| room.id != response.room.id);
+                        service.rooms.insert(0, response.room.clone());
+                        cx.emit(CallServiceEvent::RoomCreated {
+                            room_id: response.room.id,
+                            password: join_password,
+                        });
+                    }
+                    Ok(Err(error)) => service.create_room_error = Some(error.to_string()),
+                    Err(error) => {
+                        service.create_room_error = Some(format!("Unable to create room: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.create_task = Some(task);
+        Ok(())
+    }
+
+    fn fail_create_room(
+        &mut self,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let message = message.to_string();
+        self.create_room_error = Some(message.clone());
+        cx.notify();
+        Err(message)
+    }
+
+    /// Transfers room admin to another participant.
+    pub fn set_admin(&mut self, user_id: impl Into<String>) -> Result<(), String> {
+        let Some(session) = &self.session else {
+            return Err("Join a room before changing the admin.".to_string());
+        };
+        session
+            .set_admin(user_id)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Asks the server to close the current room.
+    pub fn close_room(&mut self) -> Result<(), String> {
+        let Some(session) = &self.session else {
+            return Err("Join a room before closing it.".to_string());
+        };
+        session.close_room().map_err(|error| error.to_string())
     }
 
     /// Joins `room_id` in a single active call. The caller must pass the
@@ -147,7 +349,7 @@ impl CallService {
             None => (false, false, None),
         };
 
-        let mut config = CallMediaConfig::production(Some(cookie));
+        let mut config = CallMediaConfig::production(Some(cookie.clone()));
         config.relay_only = self.relay_only;
         config.local_video = local_video;
         config.local_audio = local_audio;
@@ -183,6 +385,7 @@ impl CallService {
         self.local_audio = local_audio;
         self.microphone_muted = microphone_muted;
         self.error = None;
+        self.session_cookie = Some(cookie);
         self.session = Some(session);
 
         if let Some(audio) = &audio {
@@ -449,10 +652,18 @@ impl CallService {
                 closed_by,
                 closed_at,
             }) => {
+                self.generation = self.generation.wrapping_add(1);
                 self.snapshot.room.connection = ConnectionState::Closed;
                 self.snapshot.room.closed_reason = Some(reason);
                 self.snapshot.room.closed_by = closed_by;
                 self.snapshot.room.closed_at = Some(closed_at);
+                self.snapshot.room.self_participant = None;
+                self.snapshot.room.participants.clear();
+                self.snapshot.room.remote_media.clear();
+                self.snapshot.room.chat.clear();
+                self.snapshot.peers.clear();
+                self.snapshot.relay = false;
+                self.snapshot.video_degraded = false;
                 self.session = None;
                 self.frames_task = None;
                 self.audio_frames_task = None;
@@ -462,6 +673,8 @@ impl CallService {
                 self.microphone_muted = false;
                 self.remote_previews.clear();
                 self.stop_audio_playback(cx);
+                let cookie = self.session_cookie.clone();
+                self.load_rooms(cookie, cx);
                 cx.notify();
             }
             CallEvent::Notice(notice) => {

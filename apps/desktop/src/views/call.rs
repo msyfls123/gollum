@@ -9,23 +9,31 @@ use gpui::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, Sizable,
+    ActiveTheme, Disableable, Icon, Sizable, WindowExt as _,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
+    radio::{Radio, RadioGroup},
     spinner::Spinner,
     switch::Switch,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 
+use gollum_call::gollum_room_protocol::{
+    CloseReason, QualityMode, RoomRole, RoomSummary,
+};
 use gollum_call::{CallSnapshot, ConnectionState, PeerCallSnapshot};
 
 use crate::audio::{AudioService, MicrophoneState};
+use crate::call::CallServiceEvent;
 use crate::controller;
 use crate::elements::default_avatar;
 use crate::media::{MediaService, MediaState};
+
+/// Minimum window width at which the chat panel moves beside the video area.
+const SIDE_CHAT_MIN_WIDTH: f32 = 1180.0;
 
 fn connection_label(state: ConnectionState) -> &'static str {
     match state {
@@ -44,6 +52,17 @@ fn format_chat_time(sent_at: &str) -> String {
         .get(11..16)
         .map(|time| format!("{time} UTC"))
         .unwrap_or_else(|| sent_at.to_string())
+}
+
+fn format_utc_timestamp(value: &str) -> String {
+    match (value.get(0..10), value.get(11..16)) {
+        (Some(date), Some(time)) => format!("{date} {time} UTC"),
+        _ => value.to_string(),
+    }
+}
+
+fn admin_badge(is_admin: bool) -> &'static str {
+    if is_admin { "admin" } else { "member" }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,8 +179,12 @@ pub struct CallView {
     room_input: Entity<InputState>,
     password_input: Entity<InputState>,
     chat_input: Entity<InputState>,
+    create_name_input: Entity<InputState>,
+    create_password_input: Entity<InputState>,
+    create_max_participants: u32,
     join_error: Option<String>,
     chat_error: Option<String>,
+    action_error: Option<String>,
     chat_scroll: ScrollHandle,
     last_chat_len: usize,
     focused_tile: Option<CallTileId>,
@@ -185,6 +208,13 @@ impl CallView {
         });
         let chat_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Type a message...")
+        });
+        let create_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Room name"));
+        let create_password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Optional password (4-64 characters)")
+                .masked(true)
         });
 
         let service_subscription = media.as_ref().map(|media| {
@@ -216,7 +246,7 @@ impl CallView {
                 cx.notify();
             })
         });
-        let input_subscriptions = vec![
+        let mut input_subscriptions = vec![
             cx.subscribe_in(
                 &room_input,
                 window,
@@ -236,6 +266,24 @@ impl CallView {
                 },
             ),
             cx.subscribe_in(
+                &create_name_input,
+                window,
+                |this: &mut Self, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.create_room(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &create_password_input,
+                window,
+                |this: &mut Self, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.create_room(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
                 &chat_input,
                 window,
                 |this: &mut Self, _, event: &InputEvent, window, cx| match event {
@@ -245,6 +293,30 @@ impl CallView {
                 },
             ),
         ];
+        if let Some(call) = call.clone() {
+            input_subscriptions.push(cx.subscribe_in(
+                &call,
+                window,
+                |this: &mut Self, _, event: &CallServiceEvent, window, cx| match event {
+                    CallServiceEvent::RoomCreated { room_id, password } => {
+                        this.create_name_input.update(cx, |input, cx| {
+                            input.set_value("", window, cx);
+                        });
+                        this.create_password_input.update(cx, |input, cx| {
+                            input.set_value("", window, cx);
+                        });
+                        this.room_input.update(cx, |input, cx| {
+                            input.set_value(room_id.clone(), window, cx);
+                        });
+                        this.password_input.update(cx, |input, cx| {
+                            input.set_value(password.clone().unwrap_or_default(), window, cx);
+                        });
+                        this.action_error = None;
+                        this.join_call(window, cx);
+                    }
+                },
+            ));
+        }
         let release_subscription = Some(cx.on_release(|view: &mut Self, cx: &mut App| {
             if let Some(media) = view.media.clone() {
                 media.update(cx, |service, cx| service.release_preview(cx));
@@ -260,6 +332,10 @@ impl CallView {
         if let Some(media) = &media {
             media.update(cx, |service, cx| service.ensure_devices_loaded(cx));
         }
+        if let Some(call) = &call {
+            let cookie = controller::account_cookie_for_window(cx, window);
+            call.update(cx, |service, cx| service.load_rooms(cookie, cx));
+        }
 
         Self {
             media,
@@ -268,8 +344,12 @@ impl CallView {
             room_input,
             password_input,
             chat_input,
+            create_name_input,
+            create_password_input,
+            create_max_participants: 4,
             join_error: None,
             chat_error: None,
+            action_error: None,
             chat_scroll: ScrollHandle::new(),
             last_chat_len: 0,
             focused_tile: None,
@@ -339,6 +419,7 @@ impl CallView {
             Ok(()) => {
                 self.join_error = None;
                 self.chat_error = None;
+                self.action_error = None;
                 self.focused_tile = None;
                 self.last_chat_len = 0;
                 self.password_input
@@ -352,15 +433,128 @@ impl CallView {
         }
     }
 
-    fn leave_call(&mut self, cx: &mut Context<Self>) {
+    fn leave_call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(call) = self.call.clone() {
             call.update(cx, |service, cx| service.leave(cx));
         }
         self.join_error = None;
         self.chat_error = None;
+        self.action_error = None;
         self.focused_tile = None;
         self.last_chat_len = 0;
+        let cookie = controller::account_cookie_for_window(cx, window);
+        if let Some(call) = self.call.clone() {
+            call.update(cx, |service, cx| service.load_rooms(cookie, cx));
+        }
         cx.notify();
+    }
+
+    fn load_rooms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(call) = self.call.clone() else {
+            return;
+        };
+        let cookie = controller::account_cookie_for_window(cx, window);
+        call.update(cx, |service, cx| service.load_rooms(cookie, cx));
+        cx.notify();
+    }
+
+    fn create_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(call) = self.call.clone() else {
+            return;
+        };
+        let name = self.create_name_input.read(cx).value().to_string();
+        let password = self.create_password_input.read(cx).value().to_string();
+        let max_participants = self.create_max_participants;
+        let cookie = controller::account_cookie_for_window(cx, window);
+        let result = call.update(cx, |service, cx| {
+            service.create_room(name, max_participants, Some(password), cookie, cx)
+        });
+        if result.is_ok() {
+            cx.notify();
+        }
+    }
+
+    fn join_room_from_list(
+        &mut self,
+        room: RoomSummary,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.room_input.update(cx, |input, cx| {
+            input.set_value(room.id.clone(), window, cx);
+        });
+        if room.has_password {
+            if self.password_input.read(cx).value().trim().is_empty() {
+                self.join_error = Some("Enter the room password, then click Join room.".to_string());
+                self.password_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+                cx.notify();
+                return;
+            }
+        } else {
+            self.password_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.join_call(window, cx);
+    }
+
+    fn make_admin(&mut self, user_id: String, cx: &mut Context<Self>) {
+        let Some(call) = self.call.clone() else {
+            self.action_error = Some("Call service is unavailable.".to_string());
+            cx.notify();
+            return;
+        };
+        match call.update(cx, |service, _| service.set_admin(user_id)) {
+            Ok(()) => {
+                self.action_error = None;
+                cx.notify();
+            }
+            Err(message) => {
+                self.action_error = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn confirm_close_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let view = view.clone();
+            alert
+                .title("Close room")
+                .description(
+                    "This will end the call for everyone in the room. This action cannot be undone.",
+                )
+                .ok_text("Close room")
+                .cancel_text("Cancel")
+                .show_cancel(true)
+                .on_ok(move |_, _window, cx| {
+                    if let Some(view) = view.upgrade() {
+                        view.update(cx, |view, cx| {
+                            view.close_room_now(cx);
+                        });
+                    }
+                    true
+                })
+        });
+    }
+
+    fn close_room_now(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = self.call.clone() else {
+            self.action_error = Some("Call service is unavailable.".to_string());
+            cx.notify();
+            return;
+        };
+        match call.update(cx, |service, _| service.close_room()) {
+            Ok(()) => {
+                self.action_error = None;
+                cx.notify();
+            }
+            Err(message) => {
+                self.action_error = Some(message);
+                cx.notify();
+            }
+        }
     }
 
     fn send_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -401,6 +595,227 @@ impl CallView {
         if let Some(call) = self.call.clone() {
             call.update(cx, |service, cx| service.set_relay_only(relay_only, cx));
         }
+    }
+
+    fn render_lobby(
+        &self,
+        rooms: &[RoomSummary],
+        loading: bool,
+        rooms_error: Option<String>,
+        creating: bool,
+        create_error: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let room_rows: Vec<AnyElement> = rooms
+            .iter()
+            .map(|room| {
+                let room_for_click = room.clone();
+                let password_hint = if room.has_password {
+                    " · Password"
+                } else {
+                    ""
+                };
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .p_3()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(room.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(format!(
+                                        "{} · {}/{} · {}{}",
+                                        room.creator_email
+                                            .as_deref()
+                                            .unwrap_or(&room.created_by),
+                                        room.participant_count,
+                                        room.max_participants,
+                                        format_utc_timestamp(&room.created_at),
+                                        password_hint,
+                                    )),
+                            ),
+                    )
+                    .child(
+                        Button::new(format!("call-room-join-{}", room.id))
+                            .primary()
+                            .label("Join")
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.join_room_from_list(room_for_click.clone(), window, cx);
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let weak_view = cx.entity().downgrade();
+        let capacities = [("2", 2u32), ("3", 3u32), ("4", 4u32)];
+        let selected_capacity = (self.create_max_participants.clamp(2, 4) - 2) as usize;
+
+        v_flex()
+            .w_full()
+            .gap_3()
+            .p_4()
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().muted)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Active rooms"),
+                    )
+                    .child(
+                        Button::new("call-rooms-refresh")
+                            .ghost()
+                            .icon(IconName::RefreshCw)
+                            .label("Refresh")
+                            .loading(loading)
+                            .disabled(loading)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.load_rooms(window, cx);
+                            })),
+                    ),
+            )
+            .when_some(rooms_error, |this, message| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(message),
+                )
+            })
+            .when(loading && rooms.is_empty(), |this| {
+                this.child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(Spinner::new())
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child("Loading rooms..."),
+                        ),
+                )
+            })
+            .when(!loading && rooms.is_empty(), |this| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child("No active rooms yet. Create one below."),
+                )
+            })
+            .when(!rooms.is_empty(), |this| {
+                this.child(v_flex().w_full().gap_2().children(room_rows))
+            })
+            .child(div().w_full().h(px(1.0)).bg(cx.theme().border))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Create a room"),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        Input::new(&self.create_name_input)
+                            .w(px(240.0))
+                            .disabled(creating),
+                    )
+                    .child(
+                        Input::new(&self.create_password_input)
+                            .w(px(240.0))
+                            .disabled(creating),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child("Max participants"),
+                    )
+                    .child(
+                        RadioGroup::horizontal("call-create-capacity")
+                            .selected_index(Some(selected_capacity))
+                            .children(capacities.iter().map(|(label, value)| {
+                                Radio::new(format!("call-create-capacity-{value}")).label(*label)
+                            }))
+                            .on_change(move |index, _window, cx| {
+                                let Some(view) = weak_view.upgrade() else {
+                                    return;
+                                };
+                                view.update(cx, |view, cx| {
+                                    view.create_max_participants = (*index as u32 + 2).clamp(2, 4);
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        Button::new("call-create-room")
+                            .primary()
+                            .label(if creating {
+                                "Creating..."
+                            } else {
+                                "Create room"
+                            })
+                            .loading(creating)
+                            .disabled(creating)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.create_room(window, cx);
+                            })),
+                    )
+                    .when_some(create_error, |this, message| {
+                        this.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().danger)
+                                .child(message),
+                        )
+                    }),
+            )
+            .into_any_element()
     }
 
     fn render_camera_selector(
@@ -602,6 +1017,7 @@ impl CallView {
         active: bool,
         relay_only: bool,
         connection: ConnectionState,
+        is_admin: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let joining = matches!(connection, ConnectionState::Joining);
@@ -645,8 +1061,18 @@ impl CallView {
                     Button::new("call-leave")
                         .secondary()
                         .label("Leave call")
-                        .on_click(cx.listener(|view, _, _, cx| view.leave_call(cx))),
+                        .on_click(cx.listener(|view, _, window, cx| view.leave_call(window, cx))),
                 )
+                .when(is_admin, |this| {
+                    this.child(
+                        Button::new("call-close-room")
+                            .danger()
+                            .label("Close room")
+                            .on_click(
+                                cx.listener(|view, _, window, cx| view.confirm_close_room(window, cx)),
+                            ),
+                    )
+                })
             })
     }
 
@@ -656,37 +1082,85 @@ impl CallView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let view = cx.entity().downgrade();
         let self_id = snapshot
             .room
             .self_participant
             .as_ref()
             .map(|participant| participant.user_id.clone());
+        let is_admin_self = snapshot
+            .room
+            .self_participant
+            .as_ref()
+            .is_some_and(|participant| participant.role == RoomRole::Admin);
         let room_label = snapshot
             .room
             .room
             .as_ref()
             .map(|room| format!("Room: {} ({})", room.name, room.id));
+        let reconnect_line = (snapshot.room.connection == ConnectionState::Reconnecting).then(|| {
+            format!(
+                "Reconnecting to the room (attempt {})...",
+                snapshot.room.reconnect_attempt.max(1)
+            )
+        });
+        let quality_line = snapshot.room.quality.as_ref().map(|policy| {
+            let mode = match policy.mode {
+                QualityMode::Forced => "forced",
+                QualityMode::Adaptive => "adaptive",
+            };
+            format!(
+                "Quality policy: {mode} {} (relay {}/{}) · effective {}p",
+                policy.max_resolution.as_str(),
+                policy.relay_count,
+                policy.max_participants,
+                snapshot.video_resolution_limit,
+            )
+        });
+        let closed_line = snapshot.room.closed_reason.map(|reason| match reason {
+            CloseReason::AdminClosed => "The room was closed by the admin.".to_string(),
+            CloseReason::Empty => "The room was closed because everyone left.".to_string(),
+            CloseReason::Expired => "The room has expired.".to_string(),
+        });
         let participant_rows: Vec<AnyElement> = snapshot
             .room
             .participants
             .iter()
             .map(|participant| {
                 let is_self = self_id.as_deref() == Some(participant.user_id.as_str());
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(format!(
-                        "{}{} · {}{}",
-                        participant.email,
-                        if is_self { " (you)" } else { "" },
-                        format!("{:?}", participant.role).to_lowercase(),
-                        if participant.online {
-                            ""
-                        } else {
-                            " · offline"
-                        },
-                    ))
-                    .into_any_element()
+                let mut row = h_flex().items_center().gap_2().child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(format!(
+                            "{}{} · {}{}",
+                            participant.email,
+                            if is_self { " (you)" } else { "" },
+                            admin_badge(participant.role == RoomRole::Admin),
+                            if participant.online {
+                                ""
+                            } else {
+                                " · offline"
+                            },
+                        )),
+                );
+                if is_admin_self && !is_self && participant.role != RoomRole::Admin {
+                    let user_id = participant.user_id.clone();
+                    let view = view.clone();
+                    row = row.child(
+                        Button::new(format!("call-make-admin-{}", participant.user_id))
+                            .ghost()
+                            .label("Make admin")
+                            .on_click(move |_, _, cx| {
+                                if let Some(view) = view.upgrade() {
+                                    view.update(cx, |view, cx| {
+                                        view.make_admin(user_id.clone(), cx);
+                                    });
+                                }
+                            }),
+                    );
+                }
+                row.into_any_element()
             })
             .collect();
         let peer_rows: Vec<AnyElement> = snapshot
@@ -723,6 +1197,20 @@ impl CallView {
             )
             .when_some(room_label, |this, label| {
                 this.child(div().text_sm().child(label))
+            })
+            .when_some(reconnect_line, |this, line| {
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().warning)
+                        .child(line),
+                )
+            })
+            .when_some(quality_line, |this, line| {
+                this.child(div().text_xs().text_color(muted).child(line))
+            })
+            .when_some(closed_line, |this, line| {
+                this.child(div().text_xs().text_color(muted).child(line))
             })
             .when(!participant_rows.is_empty(), |this| {
                 this.child(
@@ -1155,7 +1643,7 @@ impl CallView {
 }
 
 impl Render for CallView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(media) = self.media.clone() else {
             return v_flex()
                 .size_full()
@@ -1225,8 +1713,18 @@ impl Render for CallView {
             ),
         };
 
-        let (call_active, relay_only, call_snapshot, call_error, remote_previews) = match &self.call
-        {
+        let (
+            call_active,
+            relay_only,
+            call_snapshot,
+            call_error,
+            remote_previews,
+            rooms,
+            rooms_loading,
+            rooms_error,
+            creating_room,
+            create_room_error,
+        ) = match &self.call {
             Some(call) => {
                 let service = call.read(cx);
                 (
@@ -1235,6 +1733,11 @@ impl Render for CallView {
                     service.snapshot().clone(),
                     service.error().map(str::to_string),
                     service.remote_previews().clone(),
+                    service.rooms().to_vec(),
+                    service.rooms_loading(),
+                    service.rooms_error().map(str::to_string),
+                    service.creating_room(),
+                    service.create_room_error().map(str::to_string),
                 )
             }
             None => (
@@ -1243,8 +1746,18 @@ impl Render for CallView {
                 CallSnapshot::default(),
                 Some("Call service is unavailable.".to_string()),
                 BTreeMap::new(),
+                Vec::new(),
+                false,
+                None,
+                false,
+                None,
             ),
         };
+        let is_admin = call_snapshot
+            .room
+            .self_participant
+            .as_ref()
+            .is_some_and(|participant| participant.role == RoomRole::Admin);
 
         let show_call_status = call_active
             || call_snapshot.room.room.is_some()
@@ -1276,8 +1789,14 @@ impl Render for CallView {
             }
         }
 
+        let inactive_snapshot = CallSnapshot::default();
+        let stage_snapshot = if call_active {
+            &call_snapshot
+        } else {
+            &inactive_snapshot
+        };
         let stage = self.render_stage(
-            &call_snapshot,
+            stage_snapshot,
             &remote_previews,
             preview,
             &state,
@@ -1291,6 +1810,36 @@ impl Render for CallView {
             self.render_chat(
                 &call_snapshot,
                 matches!(call_snapshot.room.connection, ConnectionState::Connected),
+                cx,
+            )
+        });
+        let chat_on_side = chat_panel.is_some()
+            && window.viewport_size().width >= px(SIDE_CHAT_MIN_WIDTH);
+        let video_area: AnyElement = if chat_on_side {
+            h_flex()
+                .w_full()
+                .items_start()
+                .gap_4()
+                .child(div().flex_1().min_w(px(0.0)).child(stage))
+                .when_some(chat_panel, |this, panel| {
+                    this.child(div().w(px(340.0)).flex_shrink_0().child(panel))
+                })
+                .into_any_element()
+        } else {
+            v_flex()
+                .w_full()
+                .gap_4()
+                .child(stage)
+                .when_some(chat_panel, |this, panel| this.child(panel))
+                .into_any_element()
+        };
+        let lobby_panel = (!call_active).then(|| {
+            self.render_lobby(
+                &rooms,
+                rooms_loading,
+                rooms_error,
+                creating_room,
+                create_room_error,
                 cx,
             )
         });
@@ -1337,8 +1886,8 @@ impl Render for CallView {
                                     .child("Local camera preview and CallRoom video calls."),
                             ),
                     )
-                    .child(stage)
-                    .when_some(chat_panel, |this, panel| this.child(panel))
+                    .when_some(lobby_panel, |this, panel| this.child(panel))
+                    .child(video_area)
                     .child(
                         v_flex()
                             .w_full()
@@ -1364,8 +1913,17 @@ impl Render for CallView {
                                 call_active,
                                 relay_only,
                                 call_snapshot.room.connection,
+                                is_admin,
                                 cx,
                             ))
+                            .when_some(self.action_error.clone(), |this, message| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().danger)
+                                        .child(message),
+                                )
+                            })
                             .when(call_snapshot.video_degraded, |this| {
                                 this.child(
                                     div()
